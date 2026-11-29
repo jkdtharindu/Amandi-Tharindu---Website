@@ -30,6 +30,21 @@ test('a party with no people uses its stored status', () => {
   assert.equal(deriveRsvpDetail({ id: 'x', rsvpStatus: 'declined' }, []), 'declined');
   assert.equal(deriveRsvpDetail({ id: 'x', rsvpStatus: 'pending' }, []), 'pending');
 });
+test('each guest carries its own people, in order, without rejected ones', () => {
+  const named = (name, displayOrder, approvalStatus = 'approved', guestId = 'g1') => ({
+    id: name, name, guestId, displayOrder, approvalStatus, rsvpStatus: 'pending',
+  });
+  const [row] = withRsvpDetail([guest], [
+    named('second', 1),
+    named('waiting', 2, 'pending_approval'),
+    named('first', 0),
+    named('refused', 3, 'rejected'),
+    named('other-party', 0, 'approved', 'g2'),
+  ]);
+  assert.deepEqual(row.members.map((m) => m.name), ['first', 'second', 'waiting']);
+  assert.deepEqual(row.members.map((m) => m.awaitingApproval), [false, false, true]);
+});
+
 test('the guest list status filter understands the new values', () => {
   const list = withRsvpDetail([guest], [person('accepted'), person('pending')]);
   assert.equal(filterGuests(list, { status: 'accepted_partial' }).length, 1);

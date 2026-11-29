@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import GuestMessageModal, { type MessageEvent, type MessageTemplate } from './GuestMessageModal';
 import { levelProgress, stepLabel } from '@/src/messaging/messageLevels.js';
 import {
@@ -22,6 +22,16 @@ export type Guest = {
   rsvpStatus: string;
   /** Finer status for the list: see src/admin/rsvpDetail.js */
   rsvpDetail?: string;
+  /** The named people on this invitation, shown when the row is expanded. */
+  members?: PartyMember[];
+};
+
+export type PartyMember = {
+  id: string;
+  name: string;
+  rsvpStatus: string;
+  awaitingApproval: boolean;
+  declineRequested: boolean;
 };
 
 /** How completely a party is seated (src/table-arrangement/seatingCompletion.js). */
@@ -66,6 +76,14 @@ const STATUS_STYLES: Record<string, string> = {
   declined_partial: 'bg-orange-100 text-orange-800',
   declined: 'bg-rose-100 text-rose-800',
   pending: 'bg-amber-100 text-amber-800',
+};
+
+/** One person's own answer, shown in an expanded party. */
+const MEMBER_STATUS: Record<string, { label: string; style: string }> = {
+  accepted: { label: 'Accepted', style: 'bg-emerald-100 text-emerald-800' },
+  declined: { label: 'Declined', style: 'bg-rose-100 text-rose-800' },
+  pending: { label: 'Pending', style: 'bg-amber-100 text-amber-800' },
+  awaiting: { label: 'Waiting for your approval', style: 'bg-sky-100 text-sky-800' },
 };
 
 type FormState = {
@@ -170,6 +188,8 @@ export default function GuestManager({
   const [newInviteeNames, setNewInviteeNames] = useState<string[]>([]);
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  /** Parties whose people are showing under their row. */
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const [confirmDialog, setConfirmDialog] = useState<{
     title: string;
     body: string[];
@@ -530,6 +550,15 @@ export default function GuestManager({
 
   function toggleSelected(id: string) {
     setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleExpanded(id: string) {
+    setExpandedIds((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
@@ -1095,7 +1124,10 @@ export default function GuestManager({
           <table className="w-full text-sm">
             <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
               <tr>
-                <th scope="col" className="pl-4 pr-0 py-3 w-8">
+                <th scope="col" className="pl-4 pr-0 py-3 w-10">
+                  <span className="sr-only">Show people</span>
+                </th>
+                <th scope="col" className="pl-3 pr-0 py-3 w-8">
                   <input
                     type="checkbox"
                     aria-label="Select all guests"
@@ -1131,9 +1163,29 @@ export default function GuestManager({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {visibleGuests.map((guest) => (
-                <tr key={guest.id} className="hover:bg-slate-50">
-                  <td className="pl-4 pr-0 py-3 w-8">
+              {visibleGuests.map((guest) => {
+                const members = guest.members ?? [];
+                const expandable = members.length > 1;
+                const expanded = expandable && expandedIds.has(guest.id);
+
+                return (
+                <Fragment key={guest.id}>
+                <tr className="hover:bg-slate-50">
+                  <td className="pl-4 pr-0 py-3 w-10">
+                    {expandable && (
+                      <button
+                        type="button"
+                        onClick={() => toggleExpanded(guest.id)}
+                        aria-expanded={expanded}
+                        aria-label={`${expanded ? 'Hide' : 'Show'} the ${members.length} people in ${guest.name}`}
+                        title={expanded ? 'Hide people' : `Show ${members.length} people`}
+                        className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-slate-300 text-base font-semibold leading-none text-slate-600 hover:bg-slate-100"
+                      >
+                        {expanded ? '−' : '+'}
+                      </button>
+                    )}
+                  </td>
+                  <td className="pl-3 pr-0 py-3 w-8">
                     <input
                       type="checkbox"
                       aria-label={'Select ' + guest.name}
@@ -1194,7 +1246,36 @@ export default function GuestManager({
                     </button>
                   </td>
                 </tr>
-              ))}
+                {expanded &&
+                  members.map((member) => {
+                    const info =
+                      MEMBER_STATUS[member.awaitingApproval ? 'awaiting' : member.rsvpStatus] ??
+                      MEMBER_STATUS.pending;
+                    return (
+                      <tr key={member.id} className="bg-slate-50/70">
+                        <td colSpan={2} />
+                        <td colSpan={4} className="px-4 py-2 text-slate-700">
+                          <span className="mr-2 text-slate-400" aria-hidden="true">↳</span>
+                          {member.name}
+                        </td>
+                        <td className="px-4 py-2">
+                          <span
+                            className={
+                              'inline-block px-2 py-0.5 rounded-full text-xs font-semibold ' + info.style
+                            }
+                          >
+                            {info.label}
+                          </span>
+                        </td>
+                        <td colSpan={3} className="px-4 py-2 text-xs text-slate-500">
+                          {member.declineRequested && 'Asked to decline'}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </Fragment>
+                );
+              })}
             </tbody>
           </table>
         </div>

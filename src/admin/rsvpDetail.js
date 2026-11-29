@@ -47,7 +47,29 @@ export function deriveRsvpDetail(guest, inviteeList = []) {
   return 'pending';
 }
 
-/** Adds `rsvpDetail` to every guest. */
+/**
+ * The named people on one invitation, for the guest list's expandable rows:
+ * approved people and those waiting for approval (rejected ones are left out),
+ * in the order they were added.
+ */
+export function listPartyMembers(guest, inviteeList = []) {
+  return inviteeList
+    .filter((invitee) => invitee.guestId === guest.id && invitee.approvalStatus !== 'rejected')
+    .sort((a, b) => a.displayOrder - b.displayOrder)
+    .map((invitee) => ({
+      id: invitee.id,
+      name: invitee.name,
+      rsvpStatus: invitee.rsvpStatus,
+      awaitingApproval: invitee.approvalStatus === 'pending_approval',
+      declineRequested: Boolean(invitee.declineRequested),
+    }));
+}
+
+/** Adds `rsvpDetail` and `members` to every guest. */
 export function withRsvpDetail(guests = [], inviteeList = []) {
-  return guests.map((guest) => ({ ...guest, rsvpDetail: deriveRsvpDetail(guest, inviteeList) }));
+  return guests.map((guest) => ({
+    ...guest,
+    rsvpDetail: deriveRsvpDetail(guest, inviteeList),
+    members: listPartyMembers(guest, inviteeList),
+  }));
 }
