@@ -9,7 +9,12 @@ import {
   matchesSeating,
   matchesMessaging,
 } from '@/src/admin/guestListFilters.js';
-import { RSVP_DETAIL_OPTIONS, RSVP_DETAIL_LABELS } from '@/src/admin/rsvpDetail.js';
+import {
+  RSVP_DETAIL_OPTIONS,
+  RSVP_DETAIL_LABELS,
+  PERSON_FILTER_OPTIONS,
+  PERSON_FILTER_PREFIX,
+} from '@/src/admin/rsvpDetail.js';
 import { useToast } from '@/components/Toast';
 
 export type Guest = {
@@ -67,8 +72,6 @@ function SeatingBadge({ info }: { info?: SeatingStatus }) {
     </span>
   );
 }
-
-const STATUSES = ['all', ...RSVP_DETAIL_OPTIONS.map((option) => option.value)];
 
 const STATUS_STYLES: Record<string, string> = {
   accepted_all: 'bg-emerald-100 text-emerald-800',
@@ -188,8 +191,11 @@ export default function GuestManager({
   const [newInviteeNames, setNewInviteeNames] = useState<string[]>([]);
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  /** Parties whose people are showing under their row. */
-  const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
+  /**
+   * Parties the admin has clicked open or closed. Rows start closed, except
+   * under a person filter, where they start open so the matching people show.
+   */
+  const [toggledIds, setToggledIds] = useState<Set<string>>(new Set());
   const [confirmDialog, setConfirmDialog] = useState<{
     title: string;
     body: string[];
@@ -558,7 +564,7 @@ export default function GuestManager({
   }
 
   function toggleExpanded(id: string) {
-    setExpandedIds((prev) => {
+    setToggledIds((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
@@ -622,14 +628,27 @@ export default function GuestManager({
             <select
               id="status"
               value={status}
-              onChange={(e) => setStatus(e.target.value)}
+              onChange={(e) => {
+                setStatus(e.target.value);
+                setToggledIds(new Set());
+              }}
               className="px-3 py-2 rounded-lg border border-slate-300 text-sm bg-white"
             >
-              {STATUSES.map((value) => (
-                <option key={value} value={value}>
-                  {value === 'all' ? 'All statuses' : RSVP_DETAIL_LABELS[value]}
-                </option>
-              ))}
+              <option value="all">All statuses</option>
+              <optgroup label="Whole invitation">
+                {RSVP_DETAIL_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label="By person">
+                {PERSON_FILTER_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </optgroup>
             </select>
           </div>
 
@@ -1166,7 +1185,9 @@ export default function GuestManager({
               {visibleGuests.map((guest) => {
                 const members = guest.members ?? [];
                 const expandable = members.length > 1;
-                const expanded = expandable && expandedIds.has(guest.id);
+                const expanded =
+                  expandable &&
+                  toggledIds.has(guest.id) !== status.startsWith(PERSON_FILTER_PREFIX);
 
                 return (
                 <Fragment key={guest.id}>

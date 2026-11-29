@@ -26,6 +26,38 @@ export const RSVP_DETAIL_LABELS = Object.fromEntries(
   RSVP_DETAIL_OPTIONS.map((option) => [option.value, option.label])
 );
 
+/**
+ * Filters that look at single people: a party matches when at least one of its
+ * people is in that state. Shown in the same dropdown as the party statuses, so
+ * the values carry a `person:` prefix to keep the two apart.
+ */
+export const PERSON_FILTER_PREFIX = 'person:';
+
+export const PERSON_FILTER_OPTIONS = [
+  { value: 'person:accepted', label: 'Anyone accepted' },
+  { value: 'person:declined', label: 'Anyone declined' },
+  { value: 'person:pending', label: 'Anyone pending' },
+  { value: 'person:awaiting', label: 'Awaiting approval' },
+  { value: 'person:decline_requested', label: 'Asked to decline' },
+];
+
+/**
+ * Whether a guest (carrying `members`) matches one of the filters above. A
+ * party with no approved named people (older, headcount-only) is matched on its
+ * stored status instead.
+ */
+export function matchesPersonFilter(guest, filter) {
+  const wanted = String(filter).slice(PERSON_FILTER_PREFIX.length);
+  const members = guest.members ?? [];
+
+  if (wanted === 'awaiting') return members.some((member) => member.awaitingApproval);
+  if (wanted === 'decline_requested') return members.some((member) => member.declineRequested);
+
+  const approved = members.filter((member) => !member.awaitingApproval);
+  if (approved.length === 0) return guest.rsvpStatus === wanted;
+  return approved.some((member) => member.rsvpStatus === wanted);
+}
+
 export function deriveRsvpDetail(guest, inviteeList = []) {
   const people = inviteeList.filter(
     (invitee) => invitee.guestId === guest.id && invitee.approvalStatus === 'approved'
