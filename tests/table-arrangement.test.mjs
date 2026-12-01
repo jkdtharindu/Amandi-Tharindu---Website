@@ -58,7 +58,7 @@ test('the export always emits its header row, even with no tables', () => {
   const tsv = buildTableArrangementExport([]);
   assert.equal(
     tsv,
-    'Table,Table Name,Side,Seat,Guest Name,Contact,Dietary Requirements,Special Notes\n'
+    'Table,Table Name,Side,Seat,Guest Name,Contact,Dietary Requirements,Special Notes,Table Status\n'
   );
 });
 
@@ -801,6 +801,22 @@ test('a contact value that is not a plain phone number is still neutralised agai
     { contactsByGuestId: { g1: '=HYPERLINK("http://evil.test")' } }
   );
   assert.match(csv, /'=HYPERLINK/);
+});
+
+test('Table Status marks seated people, lists people without a seat, and skips empty seats', () => {
+  const csv = buildTableArrangementExport(
+    [{ table_number: 1, side: 'bride', seats: [{ seatNumber: 1, guestId: 'g1', guestName: 'Anula' }, { seatNumber: 2 }] }],
+    {
+      contactsByGuestId: { g2: '+94772222222' },
+      unseated: [{ name: 'Kamala', guestId: 'g2', side: 'bride' }],
+    }
+  );
+  const [header, seated, empty, waiting] = csv.trimEnd().split('\n');
+
+  assert.ok(header.endsWith(',Table Status'));
+  assert.ok(seated.endsWith(',Assigned'));
+  assert.match(empty, /\(Unassigned\),,,,$/);
+  assert.equal(waiting, ',,Bride,,Kamala,+94772222222,,,Not Assigned');
 });
 
 // --- Small fixes (Action 61, finding 4) -------------------------------------------------

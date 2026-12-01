@@ -13,7 +13,7 @@
 
 import { sideLabel, tableLabel } from './tableSides.js';
 
-const COLUMNS = ['Table', 'Table Name', 'Side', 'Seat', 'Guest Name', 'Contact', 'Dietary Requirements', 'Special Notes'];
+const COLUMNS = ['Table', 'Table Name', 'Side', 'Seat', 'Guest Name', 'Contact', 'Dietary Requirements', 'Special Notes', 'Table Status'];
 
 /**
  * Escape values to prevent formula injection in Excel.
@@ -73,8 +73,15 @@ function occupantName(seat) {
  * `contactsByGuestId` maps a guest id to their WhatsApp number. The caller builds it
  * from the signed-in side's own guests only, so the other side's people at a Common
  * table show no number.
+ *
+ * `unseated` is the people still waiting for a seat (`{ name, guestId, side }`). Each gets a
+ * row marked "Not Assigned" with no table, so the team can filter on Table Status and find
+ * them. An empty seat is nobody, so its status is left blank and the filter skips it.
+ *
+ * @param {Array<object>} [tables]
+ * @param {{ contactsByGuestId?: Record<string, string>, unseated?: Array<{ name: string, guestId: string, side: string }> }} [options]
  */
-export function buildTableArrangementExport(tables = [], { contactsByGuestId = {} } = {}) {
+export function buildTableArrangementExport(tables = [], { contactsByGuestId = {}, unseated = [] } = {}) {
   const rows = [];
 
   withoutRemovedOccupants(tables).forEach((table) => {
@@ -91,6 +98,7 @@ export function buildTableArrangementExport(tables = [], { contactsByGuestId = {
         '',
         '',
         '',
+        '',
       ]));
     } else {
       seats.forEach((seat) => {
@@ -103,9 +111,24 @@ export function buildTableArrangementExport(tables = [], { contactsByGuestId = {
           { phone: contactsByGuestId[seat.guestId || seat.inviteeGuestId] || '' },
           seat.dietaryRequirements || '',
           seat.specialNotes || '',
+          occupantName(seat) ? 'Assigned' : '',
         ]));
       });
     }
+  });
+
+  unseated.forEach((person) => {
+    rows.push(toCsvRow([
+      '',
+      '',
+      sideLabel(person.side),
+      '',
+      person.name,
+      { phone: contactsByGuestId[person.guestId] || '' },
+      '',
+      '',
+      'Not Assigned',
+    ]));
   });
 
   return [toCsvRow(COLUMNS), ...rows].join('\n') + '\n';

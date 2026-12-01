@@ -1,5 +1,9 @@
 import { NextResponse } from 'next/server';
-import { listSeatingTablesByParty } from '@/src/table-arrangement/tableArrangementRepo.js';
+import {
+  listSeatingTablesByParty,
+  listUnassignedGuestsByParty,
+  listUnassignedInviteesByParty,
+} from '@/src/table-arrangement/tableArrangementRepo.js';
 import { buildTableArrangementExport, buildTableArrangementSummary } from '@/src/table-arrangement/tableArrangementExport.js';
 import { listGuestsByParty } from '@/src/admin/adminRepo.js';
 import { getAdminSession, unauthorizedResponse } from '@/lib/adminGuard';
@@ -10,9 +14,11 @@ export async function GET(): Promise<NextResponse> {
   if (!session) return unauthorizedResponse();
 
   try {
-    const [tables, ownGuests] = await Promise.all([
+    const [tables, ownGuests, unassignedGuests, unassignedInvitees] = await Promise.all([
       listSeatingTablesByParty(session.party),
       listGuestsByParty(session.party),
+      listUnassignedGuestsByParty(session.party),
+      listUnassignedInviteesByParty(session.party),
     ]);
     // Only this side's own guests get a number, so the other side's people at a Common table show none.
     const contactsByGuestId: Record<string, string> = {};
@@ -20,7 +26,19 @@ export async function GET(): Promise<NextResponse> {
       if (guest.whatsappNumber) contactsByGuestId[guest.id] = guest.whatsappNumber;
     }
     const summary = buildTableArrangementSummary(tables);
-    const arrangements = buildTableArrangementExport(tables, { contactsByGuestId });
+    const unseated = [
+      ...unassignedInvitees.map((person: { name: string; guestId: string }) => ({
+        name: person.name,
+        guestId: person.guestId,
+        side: session.party,
+      })),
+      ...unassignedGuests.map((guest: { id: string; name: string }) => ({
+        name: guest.name,
+        guestId: guest.id,
+        side: session.party,
+      })),
+    ];
+    const arrangements = buildTableArrangementExport(tables, { contactsByGuestId, unseated });
     // The leading byte-order mark makes Excel read the file as UTF-8.
     const fullExport = '\uFEFF' + summary + '\n' + arrangements;
 

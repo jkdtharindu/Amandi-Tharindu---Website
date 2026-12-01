@@ -194,7 +194,7 @@ A **Probable attendance** panel — a way to hold a few spare seats for people w
 
 ### Downloading the Seating Plan
 
-The **Download spreadsheet** button exports your own side's tables — including Common tables you can see into, with a Side column so you can tell them apart. Note it's a plain text file with an `.xlsx` name, so Excel may warn you before opening it — that's expected, just open it anyway.
+The **Download spreadsheet** button exports your own side's tables — including Common tables you can see into, with a Side column so you can tell them apart. It is a `.csv` file, which opens in Excel. The last column, **Table Status**, says "Assigned" or "Not Assigned". People on your side who accepted but have no seat yet are listed at the bottom, so filter that column to "Not Assigned" to find them. Empty seats leave it blank.
 
 ### Important Notes
 
