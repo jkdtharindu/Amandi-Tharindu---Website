@@ -1249,6 +1249,29 @@ export async function setProbableAttendeeBuffer(bucket, count) {
 }
 
 /**
+ * Set the single "estimated to attend" number the screen shows. The two stored
+ * buckets are an internal detail: new slots go to `pending`, and `declined`
+ * keeps only the slots already seated.
+ */
+export async function setProbableAttendeeTotal(count) {
+  const isNumeric = typeof count === 'number' || (typeof count === 'string' && count.trim() !== '');
+  const total = isNumeric ? Number(count) : NaN;
+  if (!Number.isInteger(total) || total < 0 || total > MAX_BUFFER_COUNT) {
+    throw new Error(INVALID_BUFFER_COUNT);
+  }
+
+  const summary = await getProbableAttendanceSummary();
+  // Checked before anything changes, so a refusal leaves both buckets as they were.
+  if (total < summary.reduce((sum, row) => sum + row.seatedCount, 0)) {
+    throw new Error(BUFFER_BELOW_SEATED);
+  }
+
+  const declinedSeated = summary.find((row) => row.bucket === 'declined').seatedCount;
+  await setProbableAttendeeBuffer('declined', declinedSeated);
+  return setProbableAttendeeBuffer('pending', total - declinedSeated);
+}
+
+/**
  * ProbableAttendee placeholders not currently seated — feeds the seat
  * assignment picker, grouped by bucket.
  */

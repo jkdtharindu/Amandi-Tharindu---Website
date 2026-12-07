@@ -186,11 +186,11 @@ The system won't let you seat someone who has **declined** their invitation, ass
 
 ### The Summary Panels
 
-The Table Arrangement page shows only your own side, never the other side's numbers. **Guest status** lists the number of tables, RSVP accepted, seating arranged and pending seating arrangement. **Table status** lists the number of your side's tables, how many people are seated at them, and how many RSVP-confirmed guests are still waiting for a seat.
+**Guest status / Table allocation** is one panel. At the top: RSVP accepted, seating arranged and pending seating arrangement (accepted, not yet seated), all for your own side. Below it, the number of tables, split into your side's tables and Common tables. Each shows **Seating arranged** (people sitting there) and **Seats available** (empty seats). The Common numbers count both sides, with a note of how many are yours.
 
 ### Probable Attendance (buffer seats)
 
-A **Probable attendance** panel — a way to hold a few spare seats for people who declined or haven't responded, in case they turn up anyway. Set an "Estimate likely to attend anyway" number for Declined and for Pending, and click **Save**; that many anonymous placeholder seats become available to assign from the dropdown above. They're never tied to a real name, and this buffer is shared between both sides (not split).
+A **Probable attendance** panel holds a few spare seats for people who might still turn up. Enter one number in **Estimated to attend** and click **Save**; that many anonymous placeholder seats become available to assign from the dropdown above. They are never tied to a real name, and this number is shared between both sides (not split). You cannot set it lower than the number of placeholders already seated.
 
 ### Downloading the Seating Plan
 

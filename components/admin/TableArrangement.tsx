@@ -6,6 +6,7 @@ import { seatOccupantLabel } from '@/src/table-arrangement/seatLabel.js';
 import { sideLabel, tableLabel } from '@/src/table-arrangement/tableSides.js';
 import { deleteTableWarning } from '@/src/table-arrangement/deleteTableWarning.js';
 import { declineRequestSeats } from '@/src/table-arrangement/declineRequests.js';
+import { countTableType } from '@/src/table-arrangement/tableTypeCounts.js';
 import HallLayout from './HallLayout';
 
 export type Party = 'bride' | 'groom';
@@ -67,11 +68,6 @@ type NewTableForm = { tableNumber: string; tableName: string; capacity: string; 
 type AssignChoice = { guestId?: string; probableAttendeeId?: string; inviteeId?: string };
 
 const EMPTY_FORM: NewTableForm = { tableNumber: '', tableName: '', capacity: '10', side: 'own' };
-const BUCKET_LABEL: Record<ProbableBucket, string> = { declined: 'Declined', pending: 'Pending feedback' };
-
-// Pending sits above Declined on the Probable attendance panel (Action 64).
-const BUCKET_ORDER: ProbableBucket[] = ['pending', 'declined'];
-
 // Header-band colours per table side (Action 64): bride rose, groom sky, common amber.
 const SIDE_BAND: Record<string, string> = {
   bride: 'bg-rose-50 text-rose-900 border-rose-200 border-l-rose-500',
@@ -285,7 +281,7 @@ export default function TableArrangement({
     }
   }
 
-  async function handleSetBuffer(bucket: ProbableBucket, count: number) {
+  async function handleSetEstimate(count: number) {
     // A blank box reads as 0 and a huge number fails in the database with a vague error, so check here first.
     if (!Number.isInteger(count) || count < 0 || count > 500) {
       showToast({ kind: 'error', text: 'Enter a whole number from 0 to 500.' });
@@ -297,12 +293,12 @@ export default function TableArrangement({
       const res = await fetch('/api/admin/table-arrangement/probable-attendees', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', 'x-csrf-token': csrfToken },
-        body: JSON.stringify({ bucket, count }),
+        body: JSON.stringify({ count }),
       });
       const data = await res.json();
 
       if (res.ok && data.success) {
-        showToast({ kind: 'ok', text: `${BUCKET_LABEL[bucket]} probable estimate updated.` });
+        showToast({ kind: 'ok', text: 'Estimated attendance updated.' });
         await load();
       } else {
         showToast({ kind: 'error', text: data.message || 'Could not update that estimate.' });
@@ -336,34 +332,18 @@ export default function TableArrangement({
     }
   }
 
-  // Own side only (the other side's numbers are never shown here, to keep the summary simple).
-  const ownTables = tables.filter((t) => t.side !== 'common');
-  const seatedAtOwnTables = ownTables.reduce(
-    (total, table) => total + table.seats.filter((seat) => seat.guestId || seat.inviteeId).length,
-    0
-  );
-
-  // Empty seats at your side's tables (placeholders count as taken).
-  const availableSeats = ownTables.reduce((total, table) => {
-    const taken = table.seats.filter((seat) => seat.guestId || seat.inviteeId || seat.probableAttendeeId).length;
-    return total + Math.max(0, table.capacity - taken);
-  }, 0);
-
   const declineRequests = declineRequestSeats(tables, party);
 
   const guestStatusRows = [
-    { label: 'No. of tables', hint: "Your side's tables", value: ownTables.length },
     { label: 'RSVP accepted', hint: '', value: dashboardStats.accepted },
     { label: 'Seating arranged', hint: '', value: dashboardStats.tableArranged },
     { label: 'Pending seating arrangement', hint: 'Accepted, not yet seated', value: dashboardStats.balanceToArrange },
   ];
 
-  const tableStatusRows = [
-    { label: 'No. of my side tables', hint: '', value: ownTables.length },
-    { label: 'Seated count', hint: "People seated at your side's tables", value: seatedAtOwnTables },
-    { label: 'Pending to seat', hint: 'RSVP-confirmed guests without a seat', value: dashboardStats.balanceToArrange },
-    { label: 'Available seats', hint: "Empty seats at your side's tables", value: availableSeats },
-  ];
+  const tableTypes = [
+    { key: 'own', title: `${sideLabel(party)}'s tables`, list: tables.filter((t) => t.side !== 'common') },
+    { key: 'common', title: 'Common tables', list: tables.filter((t) => t.side === 'common') },
+  ].map(({ key, title, list }) => ({ key, title, counts: countTableType(list, party) }));
 
   return (
     <div className="lg:grid lg:grid-cols-[22rem_minmax(0,1fr)] lg:items-start lg:gap-6">
@@ -382,11 +362,9 @@ export default function TableArrangement({
           <span aria-hidden="true">{summaryOpen ? '−' : '+'}</span>
         </button>
         <div id="summary-panels" className={`${summaryOpen ? 'mt-4 block' : 'hidden'} lg:mt-0 lg:block`}>
-      <SummaryPanel title="Guest status" testId="stats-table" rows={guestStatusRows} badge={`Side assigned: ${sideLabel(party)}`} />
+      <GuestStatusPanel party={party} rows={guestStatusRows} tableTypes={tableTypes} />
 
-      <ProbableAttendancePanel summary={probableAttendanceSummary} busy={busy} onSetBuffer={handleSetBuffer} />
-
-      <SummaryPanel title="Table status" testId="table-status" rows={tableStatusRows} />
+      <ProbableAttendancePanel summary={probableAttendanceSummary} busy={busy} onSetEstimate={handleSetEstimate} />
 
       <div className="mb-4">
         <form onSubmit={handleAddTable} className="bg-white rounded-xl border border-slate-200 p-4">
@@ -567,39 +545,78 @@ export default function TableArrangement({
   );
 }
 
-/** A small panel of labelled counts for the signed-in admin's own side. */
-function SummaryPanel({
-  title,
-  testId,
+function CountRows({ rows }: { rows: { label: string; hint: string; value: number }[] }) {
+  return (
+    <table className="w-full text-sm">
+      <tbody className="divide-y divide-slate-100">
+        {rows.map((row) => (
+          <tr key={row.label}>
+            <th scope="row" className="py-2 pr-2 text-left font-normal text-slate-700">
+              {row.label}
+              {row.hint && <span className="block text-xs text-slate-400">{row.hint}</span>}
+            </th>
+            <td className="py-2 text-right text-lg font-bold font-stat">{row.value}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+/** The signed-in admin's guest counts, then the table counts split by table type. */
+function GuestStatusPanel({
+  party,
   rows,
-  badge,
+  tableTypes,
 }: {
-  title: string;
-  testId: string;
+  party: Party;
   rows: { label: string; hint: string; value: number }[];
-  badge?: string;
+  tableTypes: { key: string; title: string; counts: ReturnType<typeof countTableType> }[];
 }) {
   return (
-    <div className="bg-white rounded-xl border border-slate-200 p-4 mb-4" data-testid={testId}>
+    <div className="bg-white rounded-xl border border-slate-200 p-4 mb-4" data-testid="stats-table">
       <h2 className="font-semibold mb-3 flex flex-wrap items-center justify-between gap-2">
-        <span>{title}</span>
-        {badge && (
-          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">{badge}</span>
-        )}
+        <span>Guest status / Table allocation</span>
+        <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
+          Side assigned: {sideLabel(party)}
+        </span>
       </h2>
-      <table className="w-full text-sm">
-        <tbody className="divide-y divide-slate-100">
-          {rows.map((row) => (
-            <tr key={row.label}>
-              <th scope="row" className="py-2 pr-2 text-left font-normal text-slate-700">
-                {row.label}
-                {row.hint && <span className="block text-xs text-slate-400">{row.hint}</span>}
-              </th>
-              <td className="py-2 text-right text-lg font-bold font-stat">{row.value}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <CountRows rows={rows} />
+
+      <h3 className="mt-3 flex items-center justify-between border-t border-slate-200 pt-3 text-sm font-semibold">
+        <span>No. of tables</span>
+        <span className="text-lg font-bold font-stat">
+          {tableTypes.reduce((total, type) => total + type.counts.tables, 0)}
+        </span>
+      </h3>
+      {tableTypes.map(({ key, title, counts }) => (
+        <div
+          key={key}
+          data-testid={`table-type-${key}`}
+          className={`mt-2 rounded-lg border border-l-4 px-3 py-1 ${SIDE_BAND[key === 'own' ? party : 'common']}`}
+        >
+          <h4 className="flex items-center justify-between py-1 text-sm font-semibold">
+            <span>{title}</span>
+            <span className="text-lg font-bold font-stat">{counts.tables}</span>
+          </h4>
+          <div className="rounded-md bg-white px-2 mb-2">
+            <CountRows
+              rows={[
+                {
+                  label: 'Seating arranged',
+                  hint: key === 'common' ? `Both sides · ${counts.yours} yours` : '',
+                  value: counts.arranged,
+                },
+                {
+                  label: 'Seats available',
+                  hint: counts.held ? `${counts.held} held for probable attendance` : '',
+                  value: counts.available,
+                },
+              ]}
+            />
+          </div>
+        </div>
+      ))}
     </div>
   );
 }
@@ -607,59 +624,48 @@ function SummaryPanel({
 function ProbableAttendancePanel({
   summary,
   busy,
-  onSetBuffer,
+  onSetEstimate,
 }: {
   summary: ProbableAttendanceSummaryRow[];
   busy: boolean;
-  onSetBuffer: (bucket: ProbableBucket, count: number) => void;
+  onSetEstimate: (count: number) => void;
 }) {
-  // Seeded from props, so a later buffer change from elsewhere won't override
-  // text the Admin is mid-typing here.
-  const [drafts, setDrafts] = useState<Record<ProbableBucket, string>>({
-    declined: String(summary.find((row) => row.bucket === 'declined')?.bufferCount ?? 0),
-    pending: String(summary.find((row) => row.bucket === 'pending')?.bufferCount ?? 0),
-  });
+  const estimate = summary.reduce((total, row) => total + row.bufferCount, 0);
+  const seated = summary.reduce((total, row) => total + row.seatedCount, 0);
+  // Seeded from props, so a later change from elsewhere won't override text the
+  // Admin is mid-typing here.
+  const [draft, setDraft] = useState(String(estimate));
 
   return (
     <div className="bg-white rounded-xl border border-slate-200 p-4 mb-4">
       <h2 className="font-semibold mb-1">Probable attendance</h2>
-      <p className="text-sm text-slate-500 mb-4">
-        Anonymous placeholders for Guests who might attend despite declining or not responding —
-        just a capacity buffer, never a real name.
+      <p className="text-sm text-slate-500 mb-3">
+        Extra seats to hold for people who might still turn up. Never a real name.
       </p>
-      <div className="grid gap-3">
-        {[...summary]
-          .sort((a, b) => BUCKET_ORDER.indexOf(a.bucket) - BUCKET_ORDER.indexOf(b.bucket))
-          .map((row) => (
-          <div key={row.bucket} className="rounded-lg border border-slate-200 p-3">
-            <p className="text-xs font-semibold text-slate-500 mb-2">{BUCKET_LABEL[row.bucket]}</p>
-            <p className="text-xs text-slate-500 mb-2">
-              {row.seatedCount}/{row.bufferCount} seated · {row.unseatedCount} unseated
-            </p>
-            <div className="flex flex-wrap items-center gap-2">
-              <label htmlFor={`buffer-${row.bucket}`} className="text-xs text-slate-500">
-                Estimate likely to attend anyway
-              </label>
-              <input
-                id={`buffer-${row.bucket}`}
-                type="number"
-                min={0}
-                max={500}
-                value={drafts[row.bucket]}
-                onChange={(e) => setDrafts({ ...drafts, [row.bucket]: e.target.value })}
-                className="w-20 px-2 py-1 rounded-md border border-slate-300 text-xs"
-              />
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => onSetBuffer(row.bucket, drafts[row.bucket].trim() === '' ? NaN : Number(drafts[row.bucket]))}
-                className="px-2 py-1 rounded-md bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-50"
-              >
-                Save
-              </button>
-            </div>
-          </div>
-        ))}
+      <p className="text-xs text-slate-500 mb-2">
+        {seated}/{estimate} seated · {estimate - seated} unseated
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <label htmlFor="probable-estimate" className="text-xs text-slate-500">
+          Estimated to attend
+        </label>
+        <input
+          id="probable-estimate"
+          type="number"
+          min={0}
+          max={500}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          className="w-20 px-2 py-1 rounded-md border border-slate-300 text-xs"
+        />
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => onSetEstimate(draft.trim() === '' ? NaN : Number(draft))}
+          className="px-2 py-1 rounded-md bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-50"
+        >
+          Save
+        </button>
       </div>
     </div>
   );
@@ -869,9 +875,6 @@ function SeatCard({
 }) {
   const occupied = seat.guestId !== null || seat.probableAttendeeId !== null || seat.inviteeId !== null;
 
-  const byDeclined = unassignedProbableAttendees.filter((p) => p.bucket === 'declined');
-  const byPending = unassignedProbableAttendees.filter((p) => p.bucket === 'pending');
-
   return (
     <div className="rounded-lg border border-slate-200 p-3">
       <div className="flex items-center justify-between mb-2">
@@ -935,18 +938,9 @@ function SeatCard({
               ))}
             </optgroup>
           )}
-          {byDeclined.length > 0 && (
-            <optgroup label="Probable (Declined)">
-              {byDeclined.map((p) => (
-                <option key={p.id} value={`probable:${p.id}`}>
-                  {p.label}
-                </option>
-              ))}
-            </optgroup>
-          )}
-          {byPending.length > 0 && (
-            <optgroup label="Probable (Pending)">
-              {byPending.map((p) => (
+          {unassignedProbableAttendees.length > 0 && (
+            <optgroup label="Probable attendance">
+              {unassignedProbableAttendees.map((p) => (
                 <option key={p.id} value={`probable:${p.id}`}>
                   {p.label}
                 </option>
