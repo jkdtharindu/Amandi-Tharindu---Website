@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { hasFullyAnswered } from '../src/admin/rsvpDetail.js';
 
 import {
   MESSAGE_LEVELS,
@@ -136,4 +137,34 @@ test('deleting template 1 moves the later templates up and closes the gap', asyn
   await removeTemplateAt(['initial_invite_2'], 0);
   await removeTemplateAt(['initial_invite'], 0);
   assert.equal((await listTemplates()).some((entry) => entry.name === 'initial_invite'), false);
+});
+
+test('a party that has answered needs no reminder, and opens on the next step to send', () => {
+  const sent = [
+    { eventName: 'Main Invitation', isCompleted: true },
+    { eventName: 'Guest Code', isCompleted: true },
+  ];
+
+  assert.equal(levelProgress(sent).nextKey, 'rsvp_reminder');
+  const answered = levelProgress(sent, { answeredInFull: true });
+  assert.equal(answered.nextKey, 'table_update');
+  assert.equal(answered.doneCount, 3);
+  assert.equal(answered.levels[2].notNeeded, true);
+});
+
+test('fully answered means nobody approved is still pending', () => {
+  const guest = { id: 'g1', rsvpStatus: 'accepted' };
+  const person = (rsvpStatus, approvalStatus = 'approved') => ({ guestId: 'g1', rsvpStatus, approvalStatus });
+
+  assert.equal(hasFullyAnswered(guest, [person('accepted'), person('pending')]), false);
+  assert.equal(hasFullyAnswered(guest, [person('accepted'), person('declined')]), true);
+  assert.equal(hasFullyAnswered(guest, [person('accepted'), person('pending', 'pending_approval')]), true);
+  assert.equal(hasFullyAnswered({ id: 'g2', rsvpStatus: 'pending' }, []), false);
+});
+
+test('a party that declined needs neither the reminder nor the table message', () => {
+  const progress = levelProgress([], { answeredInFull: true, rsvpStatus: 'declined' });
+
+  assert.deepEqual(progress.levels.map((entry) => entry.notNeeded), [false, false, true, true]);
+  assert.equal(levelProgress([], { rsvpStatus: 'accepted' }).levels[3].notNeeded, false);
 });

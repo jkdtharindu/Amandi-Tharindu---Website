@@ -97,11 +97,24 @@ export function listPartyMembers(guest, inviteeList = []) {
     }));
 }
 
-/** Adds `rsvpDetail` and `members` to every guest. */
+/**
+ * Whether nobody on the invitation still has to answer, so an RSVP reminder would
+ * be pointless. A party with no named people goes by its stored status.
+ */
+export function hasFullyAnswered(guest, inviteeList = []) {
+  const people = inviteeList.filter(
+    (invitee) => invitee.guestId === guest.id && invitee.approvalStatus === 'approved'
+  );
+  if (people.length === 0) return guest.rsvpStatus !== 'pending';
+  return people.every((person) => person.rsvpStatus !== 'pending');
+}
+
+/** Adds `rsvpDetail`, `answeredInFull` and `members` to every guest. */
 export function withRsvpDetail(guests = [], inviteeList = []) {
   return guests.map((guest) => ({
     ...guest,
     rsvpDetail: deriveRsvpDetail(guest, inviteeList),
+    answeredInFull: hasFullyAnswered(guest, inviteeList),
     members: listPartyMembers(guest, inviteeList),
   }));
 }

@@ -3,6 +3,8 @@ import { setMessageEventCompletion, getMessageEventsForGuest } from '@/src/messa
 import { listSeatingTablesByParty } from '@/src/table-arrangement/tableArrangementRepo.js';
 import { tableLabelsByGuest, tableMemberLinesByGuest } from '@/src/table-arrangement/guestTableView.js';
 import { guestIsOnSide } from '@/src/admin/sideAccess.js';
+import { listAllInvitees, listGuestsByParty } from '@/src/admin/adminRepo.js';
+import { hasFullyAnswered } from '@/src/admin/rsvpDetail.js';
 import { verifyCsrfToken } from '@/src/csrf.js';
 import { getAdminSession, unauthorizedResponse } from '@/lib/adminGuard';
 
@@ -101,7 +103,18 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       console.error('Could not look up the table summary, omitting it:', error);
     }
 
-    return NextResponse.json({ success: true, events, tableName });
+    // Read fresh, so an answer given since the page loaded still stops a reminder.
+    const [guests, invitees] = await Promise.all([listGuestsByParty(session.party), listAllInvitees()]);
+    const guest = guests.find((entry: { id: string }) => entry.id === guestId);
+    const answeredInFull = guest ? hasFullyAnswered(guest, invitees) : false;
+
+    return NextResponse.json({
+      success: true,
+      events,
+      tableName,
+      answeredInFull,
+      rsvpStatus: guest?.rsvpStatus,
+    });
   } catch (error) {
     console.error('Failed to get message events:', error);
     return NextResponse.json(

@@ -1,4 +1,4 @@
-import { MESSAGE_LEVELS } from '../messaging/messageLevels.js';
+import { MESSAGE_LEVELS, levelProgress } from '../messaging/messageLevels.js';
 
 /**
  * The Guest list's extra filters (Seating, Messaging). Pure and
@@ -39,20 +39,19 @@ export function matchesSeating(filter, info) {
  * "No WhatsApp number" filter is the only one that shows the others.
  * @param {{ eventName: string, isCompleted: boolean }[]} events
  */
-export function matchesMessaging(filter, events = [], hasNumber = true) {
+export function matchesMessaging(filter, events = [], hasNumber = true, guest = {}) {
   if (!filter || filter === 'all') return true;
   if (filter === 'no-number') return !hasNumber;
   if (!hasNumber) return false;
 
-  const done = new Set(events.filter((event) => event.isCompleted).map((event) => event.eventName));
-  const doneCount = MESSAGE_LEVELS.filter((level) => done.has(level.eventName)).length;
-
-  if (filter === 'none') return doneCount === 0;
+  const { levels, doneCount } = levelProgress(events, guest);
+  // "Nothing sent" is about real messages, so an unneeded one does not count.
+  if (filter === 'none') return levels.every((level) => !level.done || level.notNeeded);
   if (filter === 'partial') return doneCount > 0 && doneCount < MESSAGE_LEVELS.length;
   if (filter === 'done') return doneCount === MESSAGE_LEVELS.length;
 
   const [key, which] = filter.split(':');
-  const level = MESSAGE_LEVELS.find((entry) => entry.key === key);
+  const level = levels.find((entry) => entry.key === key);
   if (!level) return true;
-  return which === 'sent' ? done.has(level.eventName) : !done.has(level.eventName);
+  return which === 'sent' ? level.done : !level.done;
 }

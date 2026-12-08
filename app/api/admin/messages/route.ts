@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { listGuestsByParty } from '@/src/admin/adminRepo.js';
+import { listAllInvitees, listGuestsByParty } from '@/src/admin/adminRepo.js';
+import { hasFullyAnswered } from '@/src/admin/rsvpDetail.js';
 import { listSeatingTablesByParty } from '@/src/table-arrangement/tableArrangementRepo.js';
 import { tableLabelsByGuest, tableMemberLinesByGuest } from '@/src/table-arrangement/guestTableView.js';
 import { selectRecipients } from '@/src/messaging/selectRecipients.js';
@@ -34,10 +35,14 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const level = MESSAGE_LEVELS.find((entry) => entry.key === params.get('level'));
   const skipSent = params.get('skipSent') !== 'false';
 
-  const [guests, tables] = await Promise.all([
+  const [guests, tables, invitees] = await Promise.all([
     listGuestsByParty(session.party) as Promise<GuestRow[]>,
     listSeatingTablesByParty(session.party),
+    listAllInvitees(),
   ]);
+  const answered = new Set(
+    (guests as GuestRow[]).filter((guest) => hasFullyAnswered(guest, invitees)).map((guest) => guest.id)
+  );
   const tableLabels = tableLabelsByGuest(tables);
   const memberLines = tableMemberLinesByGuest(tables);
   const skipGuestIds = skipSent && level ? await listCompletedGuestIds(level.eventName) : [];
@@ -54,7 +59,10 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const progress = MESSAGE_LEVELS.map((entry) => {
     const done = messageable.filter(
       (guest: GuestRow) =>
-        levelProgress(eventsByGuest[guest.id] ?? []).levels.find((l) => l.key === entry.key)?.done
+        levelProgress(eventsByGuest[guest.id] ?? [], {
+          answeredInFull: answered.has(guest.id),
+          rsvpStatus: guest.rsvpStatus,
+        }).levels.find((l) => l.key === entry.key)?.done
     ).length;
     return {
       key: entry.key,
@@ -78,10 +86,15 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
   // The table message (level 3) only goes to parties that have a seat; the rest wait for seating.
   const needsTable = level?.key === 'table_update';
-  const recipients = (selected.recipients as GuestRow[]).filter(
-    (guest) => !needsTable || tableTextFor(guest.id)
+  // No reminder for a party that has answered, no table message for one that declined.
+  const needed = (selected.recipients as GuestRow[]).filter(
+    (guest) =>
+      !(level?.key === 'rsvp_reminder' && answered.has(guest.id)) &&
+      !(needsTable && guest.rsvpStatus === 'declined')
   );
-  const noTableCount = selected.recipients.length - recipients.length;
+  const notNeededCount = selected.recipients.length - needed.length;
+  const recipients = needed.filter((guest) => !needsTable || tableTextFor(guest.id));
+  const noTableCount = needed.length - recipients.length;
 
   return NextResponse.json({
     success: true,
@@ -94,10 +107,12 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       whatsappNumber: guest.whatsappNumber,
       tableName: tableTextFor(guest.id),
       messageEvents: eventsByGuest[guest.id] ?? [],
+      answeredInFull: answered.has(guest.id),
     })),
     progress,
     noNumberCount,
     noTableCount,
+    notNeededCount,
     alreadySentCount,
   });
 }

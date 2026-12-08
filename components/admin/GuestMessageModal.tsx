@@ -7,7 +7,7 @@ import {
   buildWhatsAppLink,
   greetingForParty,
 } from '@/src/admin/messageTemplates.js';
-import { MESSAGE_LEVELS, stepLabel, templateBodyFor } from '@/src/messaging/messageLevels.js';
+import { MESSAGE_LEVELS, levelProgress, stepLabel, templateBodyFor } from '@/src/messaging/messageLevels.js';
 import { openInNewTab, savePending } from '@/src/messaging/pendingSend.js';
 import { useToast } from '@/components/Toast';
 import type { SentConfirmation } from './SendConfirm';
@@ -95,7 +95,10 @@ export default function GuestMessageModal({
     }));
   }, [templates, guest.relationship]);
 
-  const [kindKey, setKindKey] = useState(kinds[0].key);
+  // null until the ticks have loaded or the admin picks one.
+  const [pickedKey, setKindKey] = useState<string | null>(null);
+  const kindKey = pickedKey ?? kinds[0].key;
+  const [rsvp, setRsvp] = useState<{ answeredInFull?: boolean; rsvpStatus?: string }>({});
   const kind = kinds.find((entry) => entry.key === kindKey) ?? kinds[0];
 
   const [events, setEvents] = useState<MessageEvent[]>([]);
@@ -119,6 +122,9 @@ export default function GuestMessageModal({
 
   const isCompleted = (eventName: string) =>
     events.find((entry) => entry.eventName === eventName)?.isCompleted ?? false;
+
+  const progress = levelProgress(events, rsvp);
+  const notNeeded = (key: string) => progress.levels.some((level) => level.key === key && level.notNeeded);
 
   function renderFor(k: Kind): string {
     return renderTemplate(k.body, {
@@ -149,6 +155,10 @@ export default function GuestMessageModal({
         if (data.success) {
           setEvents(data.events);
           setTableName(data.tableName ?? '');
+          setRsvp(data);
+          // Open on the first message still to send, to avoid sending one twice.
+          const { nextKey } = levelProgress(data.events, data);
+          setKindKey((picked) => picked ?? nextKey);
         }
       })
       .catch(() => {
@@ -294,6 +304,7 @@ export default function GuestMessageModal({
               }
             >
               <span>{entry.label}</span>
+              {notNeeded(entry.key) && <span className="text-xs opacity-70">Not needed</span>}
               {isCompleted(entry.eventName) && (
                 <span
                   className={entry.key === kindKey ? 'text-emerald-300' : 'text-emerald-600'}
@@ -348,6 +359,12 @@ export default function GuestMessageModal({
               Undo tick
             </button>
           </p>
+        ) : notNeeded(kind.key) ? (
+          <p className="mt-4 text-sm font-medium text-slate-700">
+            {kind.key === 'table_update'
+              ? 'No table message needed. This guest has declined.'
+              : 'No reminder needed. This guest has already answered.'}
+          </p>
         ) : (
           <p className="mt-4 text-xs text-slate-500">
             After you open WhatsApp or copy the message, you will be asked whether it was sent.
@@ -358,7 +375,7 @@ export default function GuestMessageModal({
           <button
             type="button"
             onClick={handleOpen}
-            disabled={!guest.whatsappNumber || loadingContext}
+            disabled={!guest.whatsappNumber || loadingContext || notNeeded(kind.key)}
             className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 disabled:opacity-50"
           >
             Open in WhatsApp
@@ -366,7 +383,7 @@ export default function GuestMessageModal({
           <button
             type="button"
             onClick={handleCopy}
-            disabled={loadingContext}
+            disabled={loadingContext || notNeeded(kind.key)}
             className="px-4 py-2 rounded-lg border border-slate-300 text-sm font-semibold hover:bg-slate-100"
           >
             Copy message

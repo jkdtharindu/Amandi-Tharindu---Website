@@ -1131,3 +1131,8 @@ A colour map of the wedding hall on the admin Table Arrangement screen, starting
 6. Only on the guest list and the Message Center.
 7. In the Message Center, "Yes, sent" moves to the next guest; "Not yet" stays.
 8. The tick box and the "Mark as sent" button are removed. (Claude's addition, for the owner to confirm: the guest list pop-up keeps a small "Undo tick" link on ticked messages, so a wrong "Yes" can be corrected.)
+
+**Addition (owner, 2026-12-08).**
+9. A guest who has fully answered needs no RSVP reminder: it counts as done ("Not needed"), cannot be opened or copied, and is left out of the reminder run. (Claude's reading, for the owner to confirm: "answered" includes people who declined.)
+10. The per-guest message pop-up opens on the first message still to send.
+11. (Owner approved 2026-12-09) A guest whose whole party declined needs no table number message, handled the same way as the reminder.

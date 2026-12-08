@@ -1,4 +1,4 @@
-import { MESSAGE_LEVELS } from './messageLevels.js';
+import { MESSAGE_LEVELS, levelProgress } from './messageLevels.js';
 
 /**
  * Messaging progress for the dashboard: for each message step, how many guests
@@ -53,8 +53,10 @@ export function computeMessagingStats(guests = [], answers = {}, eventsByGuest =
 
   const withNumber = active.filter(hasNumber);
   const fullyMessaged = withNumber.filter((guest) => {
-    const done = doneSet(eventsByGuest[guest.id]);
-    return MESSAGE_LEVELS.every((level) => done.has(level.eventName));
+    // An unneeded reminder or table message does not stop a guest being finished.
+    const answeredInFull = answers[guest.id]?.state === 'complete';
+    return levelProgress(eventsByGuest[guest.id], { answeredInFull, rsvpStatus: guest.rsvpStatus })
+      .levels.every((level) => level.done);
   }).length;
 
   return {

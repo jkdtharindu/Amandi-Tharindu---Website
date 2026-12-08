@@ -45,17 +45,27 @@ export function levelForShareTag(tag) {
 }
 
 /**
- * How far one guest is through the three levels.
+ * How far one guest is through the levels. A party that has fully answered needs
+ * no RSVP reminder, and one that declined needs no table message: those levels
+ * count as done (`notNeeded`) without a tick.
+ * `nextKey` is the first level still to send, or null when none is left.
  * @param {{ eventName: string, isCompleted: boolean }[]} events
+ * @param {{ answeredInFull?: boolean, rsvpStatus?: string }} [guest]
  */
-export function levelProgress(events = []) {
-  const done = new Set(events.filter((event) => event.isCompleted).map((event) => event.eventName));
-  const levels = MESSAGE_LEVELS.map((level) => ({ ...level, done: done.has(level.eventName) }));
+export function levelProgress(events = [], { answeredInFull = false, rsvpStatus } = {}) {
+  // A party is only "declined" once every person on it has declined.
+  const unneeded = { rsvp_reminder: answeredInFull, table_update: rsvpStatus === 'declined' };
+  const sent = new Set(events.filter((event) => event.isCompleted).map((event) => event.eventName));
+  const levels = MESSAGE_LEVELS.map((level) => {
+    const notNeeded = Boolean(unneeded[level.key]) && !sent.has(level.eventName);
+    return { ...level, notNeeded, done: notNeeded || sent.has(level.eventName) };
+  });
   const doneCount = levels.filter((level) => level.done).length;
 
   return {
     levels,
     doneCount,
+    nextKey: levels.find((level) => !level.done)?.key ?? null,
     total: MESSAGE_LEVELS.length,
     percent: Math.round((doneCount / MESSAGE_LEVELS.length) * 100),
   };

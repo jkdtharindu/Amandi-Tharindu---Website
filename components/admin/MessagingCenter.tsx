@@ -42,6 +42,7 @@ type Recipient = {
   /** Where the party sits, for [TableNumber]: table names, "" while unseated (Action 68). */
   tableName: string;
   messageEvents: { eventName: string; isCompleted: boolean }[];
+  answeredInFull: boolean;
 };
 
 type LevelProgress = {
@@ -65,6 +66,7 @@ type Audience = {
   recipients: Recipient[];
   noNumberCount: number;
   noTableCount: number;
+  notNeededCount: number;
   alreadySentCount: number;
 };
 
@@ -84,17 +86,18 @@ const STATUSES = [
   { value: 'all', label: 'Everyone' },
 ];
 
-const EMPTY_AUDIENCE: Audience = { recipients: [], noNumberCount: 0, noTableCount: 0, alreadySentCount: 0 };
+const EMPTY_AUDIENCE: Audience = { recipients: [], noNumberCount: 0, noTableCount: 0, notNeededCount: 0, alreadySentCount: 0 };
 
 /** The guest's level ticks and percent, shown under their number while working through a run. */
-function GuestTicks({ events }: { events: Recipient['messageEvents'] }) {
-  const { levels, doneCount, total, percent } = levelProgress(events);
+function GuestTicks({ guest }: { guest: Recipient }) {
+  const { levels, doneCount, total, percent } = levelProgress(guest.messageEvents, guest);
 
   return (
     <p className="-mt-3 mb-4 flex flex-wrap items-center gap-2 text-xs text-slate-500">
       {levels.map((entry) => (
         <span key={entry.key} className={entry.done ? 'text-emerald-700' : 'text-slate-400'}>
-          {entry.done ? '✓' : '○'} {stepLabel(entry)} · {entry.label}
+          {entry.notNeeded ? '–' : entry.done ? '✓' : '○'} {stepLabel(entry)} · {entry.label}
+          {entry.notNeeded && ' (not needed)'}
         </span>
       ))}
       <span className="font-stat">
@@ -195,6 +198,7 @@ export default function MessagingCenter({
           recipients: data.recipients,
           noNumberCount: data.noNumberCount,
           noTableCount: data.noTableCount ?? 0,
+          notNeededCount: data.notNeededCount ?? 0,
           alreadySentCount: data.alreadySentCount,
         });
         setProgress(data.progress ?? []);
@@ -544,6 +548,8 @@ export default function MessagingCenter({
                 {audience.alreadySentCount > 0 && ` · ${audience.alreadySentCount} already sent`}
                 {audience.noNumberCount > 0 &&
                   ` · ${audience.noNumberCount} skipped (no WhatsApp number)`}
+                {audience.notNeededCount > 0 &&
+                  ` · ${audience.notNeededCount} not needed (${levelKey === 'table_update' ? 'declined' : 'already answered'})`}
                 {audience.noTableCount > 0 &&
                   ` · ${audience.noTableCount} waiting for a table`}
               </>
@@ -616,7 +622,7 @@ export default function MessagingCenter({
             <p className="text-sm text-slate-500 mb-4">
               {current.whatsappNumber} · {current.relationship} · {current.rsvpStatus}
             </p>
-            <GuestTicks events={current.messageEvents} />
+            <GuestTicks guest={current} />
             {variants.length > 1 && (
               <p className="-mt-2 mb-3 text-xs text-slate-500">
                 Using invitation template {variantFor(current).variant} for the {current.relationship} group.
