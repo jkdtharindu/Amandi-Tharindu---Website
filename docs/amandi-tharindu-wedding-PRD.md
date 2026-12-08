@@ -1117,3 +1117,17 @@ A colour map of the wedding hall on the admin Table Arrangement screen, starting
 13. (Added 2026-11-26) Every table shows "seats filled / all seats" under it (green when full, placeholders counted). Both admins see these counts for every table, the other side's too; guest names there stay hidden (this widens decision 6, owner's request).
 
 **Status:** built 2026-11-26; needs migration 041 before it is pushed.
+
+## 26. Send Confirmation Pop-up (Grill Me session 2026-12-08)
+
+**Problem.** The admin has to remember to tick a message as sent after coming back from WhatsApp, so ticks get missed.
+
+**Decisions (owner).**
+1. Pressing "Open in WhatsApp" or "Copy message" records on that device that a send is waiting for confirmation. No database change; another device does not ask.
+2. A full-window "Messaging in progress" animation shows for 3 seconds, then asks whether the message was sent: "Yes, sent" or "Not yet".
+3. The question cannot be dismissed without an answer, and returns after a refresh or revisit.
+4. "Not yet" closes it, leaves the level unticked, and does not ask again until Open or Copy is pressed again.
+5. A message level already ticked is not asked about.
+6. Only on the guest list and the Message Center.
+7. In the Message Center, "Yes, sent" moves to the next guest; "Not yet" stays.
+8. The tick box and the "Mark as sent" button are removed. (Claude's addition, for the owner to confirm: the guest list pop-up keeps a small "Undo tick" link on ticked messages, so a wrong "Yes" can be corrected.)

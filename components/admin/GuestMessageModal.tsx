@@ -8,7 +8,9 @@ import {
   greetingForParty,
 } from '@/src/admin/messageTemplates.js';
 import { MESSAGE_LEVELS, stepLabel, templateBodyFor } from '@/src/messaging/messageLevels.js';
+import { openInNewTab, savePending } from '@/src/messaging/pendingSend.js';
 import { useToast } from '@/components/Toast';
+import type { SentConfirmation } from './SendConfirm';
 
 type Guest = {
   id: string;
@@ -35,10 +37,9 @@ type Kind = { key: string; label: string; eventName: string; shareTag: string; b
 /**
  * The per-guest WhatsApp drop-down (Action 73): one guest, four message levels
  * (main invitation, guest code, RSVP reminder, table number), each shown
- * with the filled-in text and whether it's already been ticked as sent. Picking
- * one and opening WhatsApp does not tick it by itself — the owner's Grill Me
- * answer described ticking as a separate, deliberate step afterward, so it can
- * also be un-ticked (a mis-tick, or a message that needs re-sending).
+ * with the filled-in text and whether it's already been ticked as sent. Opening
+ * WhatsApp or copying does not tick by itself: it starts the "did you send it?"
+ * pop-up (SendConfirm, PRD §26). A wrong tick can be undone here.
  */
 export default function GuestMessageModal({
   guest,
@@ -48,6 +49,7 @@ export default function GuestMessageModal({
   venueName,
   templates: initialTemplates,
   onEventsChange,
+  confirmed,
   onClose,
 }: {
   guest: Guest;
@@ -58,6 +60,8 @@ export default function GuestMessageModal({
   templates: MessageTemplate[];
   /** Called with the guest's full tick list after each change, so the guest list can refresh its ticks. */
   onEventsChange?: (events: MessageEvent[]) => void;
+  /** The latest "Yes, sent" answer, so its tick shows here straight away. */
+  confirmed: SentConfirmation | null;
   onClose: () => void;
 }) {
   const showToast = useToast();
@@ -100,7 +104,17 @@ export default function GuestMessageModal({
   const [draft, setDraft] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [csrfToken, setCsrfToken] = useState('');
-  const [togglingKind, setTogglingKind] = useState<string | null>(null);
+  const [undoing, setUndoing] = useState(false);
+  const [seenConfirmed, setSeenConfirmed] = useState(confirmed);
+  if (confirmed !== seenConfirmed) {
+    setSeenConfirmed(confirmed);
+    if (confirmed?.guestId === guest.id) {
+      setEvents([
+        ...events.filter((entry) => entry.eventName !== confirmed.eventName),
+        { eventName: confirmed.eventName, isCompleted: true },
+      ]);
+    }
+  }
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const isCompleted = (eventName: string) =>
@@ -182,10 +196,25 @@ export default function GuestMessageModal({
     }
     try {
       const waLink = buildWhatsAppLink(guest.whatsappNumber, message);
-      window.open(waLink, '_blank', 'noopener,noreferrer');
+      if (!openInNewTab(waLink)) {
+        setError('WhatsApp could not be opened (pop-up blocked).');
+        return;
+      }
+      askAfterwards();
     } catch {
       setError('This guest has no usable WhatsApp number.');
     }
+  }
+
+  /** Starts the "did you send it?" pop-up, unless this level is already ticked. */
+  function askAfterwards() {
+    if (isCompleted(kind.eventName)) return;
+    savePending(party, {
+      guestId: guest.id,
+      guestName: guest.name,
+      eventName: kind.eventName,
+      label: kind.label,
+    });
   }
 
   // The Windows WhatsApp app can turn emoji in a pre-filled link into "�".
@@ -198,21 +227,21 @@ export default function GuestMessageModal({
     try {
       await navigator.clipboard.writeText(message);
       showToast({ kind: 'ok', text: 'Message copied. Paste it into WhatsApp.' });
+      askAfterwards();
     } catch {
       showToast({ kind: 'error', text: 'Could not copy. Select the text and copy it by hand.' });
     }
   }
 
-  async function toggleTick() {
+  async function undoTick() {
     if (!csrfToken) return;
-    const nextCompleted = !isCompleted(kind.eventName);
-    setTogglingKind(kind.key);
+    setUndoing(true);
 
     try {
       const res = await fetch('/api/admin/messages/events', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-csrf-token': csrfToken },
-        body: JSON.stringify({ guestId: guest.id, eventName: kind.eventName, isCompleted: nextCompleted }),
+        body: JSON.stringify({ guestId: guest.id, eventName: kind.eventName, isCompleted: false }),
       });
       const data = await res.json();
       if (!res.ok || !data.success) {
@@ -220,13 +249,13 @@ export default function GuestMessageModal({
         return;
       }
       const rest = events.filter((entry) => entry.eventName !== kind.eventName);
-      const next = [...rest, { eventName: kind.eventName, isCompleted: nextCompleted }];
+      const next = [...rest, { eventName: kind.eventName, isCompleted: false }];
       setEvents(next);
       onEventsChange?.(next);
     } catch {
       showToast({ kind: 'error', text: 'Could not reach the server.' });
     } finally {
-      setTogglingKind(null);
+      setUndoing(false);
     }
   }
 
@@ -307,27 +336,29 @@ export default function GuestMessageModal({
 
         {error && <p className="mt-2 text-sm text-red-700">{error}</p>}
 
-        <label className="mt-4 flex items-center gap-2 text-sm text-slate-700">
-          <input
-            type="checkbox"
-            checked={isCompleted(kind.eventName)}
-            onChange={toggleTick}
-            disabled={togglingKind === kind.key || !csrfToken}
-            className="rounded border-slate-300"
-          />
-          Mark &quot;{kind.label}&quot; as sent
-        </label>
-
-        <p className="mt-3 text-xs text-slate-500">
-          Opening WhatsApp does not tick this by itself — nothing is sent until you press Send
-          inside WhatsApp, and delivery is not tracked. Tick it yourself once it&apos;s done.
-        </p>
+        {isCompleted(kind.eventName) ? (
+          <p className="mt-4 text-sm text-emerald-700">
+            ✓ Ticked as sent
+            <button
+              type="button"
+              onClick={undoTick}
+              disabled={undoing || !csrfToken}
+              className="ml-3 text-xs text-slate-500 underline hover:text-slate-800"
+            >
+              Undo tick
+            </button>
+          </p>
+        ) : (
+          <p className="mt-4 text-xs text-slate-500">
+            After you open WhatsApp or copy the message, you will be asked whether it was sent.
+          </p>
+        )}
 
         <div className="mt-4 flex gap-2">
           <button
             type="button"
             onClick={handleOpen}
-            disabled={!guest.whatsappNumber}
+            disabled={!guest.whatsappNumber || loadingContext}
             className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 disabled:opacity-50"
           >
             Open in WhatsApp
@@ -335,6 +366,7 @@ export default function GuestMessageModal({
           <button
             type="button"
             onClick={handleCopy}
+            disabled={loadingContext}
             className="px-4 py-2 rounded-lg border border-slate-300 text-sm font-semibold hover:bg-slate-100"
           >
             Copy message

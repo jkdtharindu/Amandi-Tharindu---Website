@@ -2,6 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import GuestMessageModal, { type MessageEvent, type MessageTemplate } from './GuestMessageModal';
+import SendConfirm, { type SentConfirmation } from './SendConfirm';
 import { levelProgress, stepLabel } from '@/src/messaging/messageLevels.js';
 import {
   SEATING_FILTERS,
@@ -177,6 +178,7 @@ export default function GuestManager({
   const [relationship, setRelationship] = useState('all');
   const [seatingFilter, setSeatingFilter] = useState('all');
   const [messagingFilter, setMessagingFilter] = useState('all');
+  const [confirmedSend, setConfirmedSend] = useState<SentConfirmation | null>(null);
   const [search, setSearch] = useState('');
 
   const [editing, setEditing] = useState<Guest | null>(null);
@@ -1367,9 +1369,24 @@ export default function GuestManager({
           onEventsChange={(events) =>
             setMessageEvents((current) => ({ ...current, [reminderGuest.id]: events }))
           }
+          confirmed={confirmedSend}
           onClose={() => setReminderGuest(null)}
         />
       )}
+
+      <SendConfirm
+        party={party}
+        onConfirmed={(sent) => {
+          setConfirmedSend(sent);
+          setMessageEvents((current) => ({
+            ...current,
+            [sent.guestId]: [
+              ...(current[sent.guestId] ?? []).filter((entry) => entry.eventName !== sent.eventName),
+              { eventName: sent.eventName, isCompleted: true },
+            ],
+          }));
+        }}
+      />
     </div>
   );
 }

@@ -81,7 +81,7 @@ This page shows the same two-row pattern: **"Your Party"** (just your own guests
 
 Above the tables is a **Table status** panel — see [Table Assignment & Seating](#table-assignment--seating) for what it shows.
 
-There is no message-tracking checklist on the Dashboard — that idea was replaced by the per-guest tick-box on the Guests page's Messages drop-down (see below).
+There is no message-tracking checklist on the Dashboard — that idea was replaced by the per-guest ticks on the Guests page's Messages drop-down (see below).
 
 ---
 
@@ -136,7 +136,7 @@ There are two separate ways to send a WhatsApp message, and they work differentl
 2. Click the **WhatsApp** button next to their name — it opens a small drop-down
 3. Pick a message kind: **RSVP reminder**, **Table number update**, **Final reminder**, or **Thank you**. Each fills in the message text for you — the table-number one names the table they're actually seated at (or says "not yet assigned" if they aren't seated yet); every kind that's already been sent to this guest shows a small ✓ next to its name
 4. Edit the text if you like, then click **Open in WhatsApp** and press Send inside WhatsApp
-5. **Tick "Mark … as sent"** yourself once you're done — opening WhatsApp does not tick it for you, so you decide when it counts as sent, and you can un-tick it later if you need to re-send
+5. **Answer "Did you send the message?"** It appears after you press Open in WhatsApp or Copy message. **Yes, sent** ticks it; **Not yet** leaves it unticked. A wrong tick can be removed with **Undo tick**
 
 This is per-guest and keeps its own record of which of the four kinds each guest has had.
 
@@ -151,7 +151,7 @@ This is the more powerful tool, for reaching several guests at once:
 5. For each person: review or edit the message, click **Open in WhatsApp**, press Send inside WhatsApp, then it automatically moves to the next person and logs that you sent it
 6. Click **Skip** to leave someone for later without logging anything, or **Stop** to pause the run
 
-The **Recent messages** panel on the right shows what's been sent and when — this is your message history for this tool, logged automatically the moment you open WhatsApp, so there's no separate box to tick afterwards. (This is a different log from the per-guest tick-boxes above — the two don't share a history.)
+The **Recent messages** panel on the right shows what's been sent and when — this is your message history for this tool, logged automatically the moment you open WhatsApp. (This is a different log from the per-guest ticks above — the two don't share a history.)
 
 This page now shows only your own guests, same as the Guests page.
 

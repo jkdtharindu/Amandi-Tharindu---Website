@@ -17,6 +17,8 @@ import {
 } from '@/src/messaging/messageLevels.js';
 import TemplateVariants from './TemplateVariants';
 import TemplateEditor from './TemplateEditor';
+import SendConfirm, { type SentConfirmation } from './SendConfirm';
+import { openInNewTab, savePending } from '@/src/messaging/pendingSend.js';
 import { useToast } from '@/components/Toast';
 
 export type MessageTemplate = {
@@ -314,6 +316,7 @@ export default function MessagingCenter({
     try {
       await navigator.clipboard.writeText(messageText);
       showToast({ kind: 'ok', text: 'Message copied. Paste it into WhatsApp.' });
+      askAfterwards();
     } catch {
       showToast({ kind: 'error', text: 'Could not copy. Select the text and copy it by hand.' });
     }
@@ -335,8 +338,7 @@ export default function MessagingCenter({
       return;
     }
 
-    const opened = window.open(waLink, '_blank', 'noopener,noreferrer');
-    if (!opened) {
+    if (!openInNewTab(waLink)) {
       showToast({
         kind: 'error',
         text: 'WhatsApp could not be opened (pop-up blocked). Nothing was logged.',
@@ -344,6 +346,7 @@ export default function MessagingCenter({
       return;
     }
 
+    askAfterwards();
     setBusy(true);
 
     try {
@@ -360,8 +363,7 @@ export default function MessagingCenter({
           text: data.message || 'WhatsApp opened, but the send could not be logged.',
         });
       }
-      // Opening WhatsApp does not tick: the admin ticks with "Mark as sent" once they
-      // have pressed Send inside WhatsApp.
+      // Opening WhatsApp does not tick: SendConfirm asks, and "Yes, sent" ticks.
       await loadLogs();
     } catch {
       showToast({
@@ -373,31 +375,49 @@ export default function MessagingCenter({
     }
   }
 
-  /** The manual tick: records this level as sent for the guest, then moves on. */
-  async function handleMarkSent() {
-    if (!current) return;
-    setBusy(true);
-    try {
-      const res = await fetch('/api/admin/messages/events', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-csrf-token': csrfToken },
-        body: JSON.stringify({ guestId: current.id, eventName: level.eventName, isCompleted: true }),
-      });
-      if (!res.ok) {
-        showToast({ kind: 'error', text: `Could not tick ${current.name}. Try again.` });
-        return;
-      }
-      showToast({ kind: 'ok', text: `${current.name} ticked as sent.` });
-      advance();
-    } catch {
-      showToast({ kind: 'error', text: `Could not tick ${current.name}. Try again.` });
-    } finally {
-      setBusy(false);
+  function isTicked(recipient: Recipient): boolean {
+    return recipient.messageEvents.some(
+      (entry) => entry.eventName === level.eventName && entry.isCompleted
+    );
+  }
+
+  /** Starts the "did you send it?" pop-up, unless this level is already ticked. */
+  function askAfterwards() {
+    if (!current || isTicked(current)) return;
+    savePending(party, {
+      guestId: current.id,
+      guestName: current.name,
+      eventName: level.eventName,
+      label: `${stepLabel(level)} · ${level.label}`,
+    });
+  }
+
+  /** After "Yes, sent": move on in a run, otherwise (e.g. after a refresh) reload. */
+  function handleConfirmed({ guestId, eventName }: SentConfirmation) {
+    if (current?.id !== guestId || level.eventName !== eventName) {
+      loadAudience();
+      return;
     }
+    setAudience((value) => ({
+      ...value,
+      recipients: value.recipients.map((entry) =>
+        entry.id === guestId
+          ? {
+              ...entry,
+              messageEvents: [
+                ...entry.messageEvents.filter((event) => event.eventName !== eventName),
+                { eventName, isCompleted: true },
+              ],
+            }
+          : entry
+      ),
+    }));
+    advance();
   }
 
   return (
     <div className="grid gap-4 lg:grid-cols-3">
+      <SendConfirm party={party} onConfirmed={handleConfirmed} />
       <div className="lg:col-span-2 space-y-4">
         {/* How far each level has got across this side's guests */}
         {progress.length > 0 && (
@@ -630,8 +650,8 @@ export default function MessagingCenter({
             <p className="mt-4 text-xs text-slate-500">
               This opens WhatsApp with the message filled in and records it in the log below.
               Nothing is sent until you press Send inside WhatsApp yourself — delivery is not
-              tracked. Opening WhatsApp does not tick the guest: press Mark as sent yourself
-              once you have sent it.
+              tracked. After you open WhatsApp or copy the message, you will be asked whether
+              it was sent.
             </p>
 
             <div className="mt-4 flex gap-2">
@@ -652,19 +672,11 @@ export default function MessagingCenter({
               </button>
               <button
                 type="button"
-                onClick={handleMarkSent}
-                disabled={busy || !csrfToken}
-                className="px-4 py-2 rounded-lg border border-emerald-600 text-emerald-700 text-sm font-semibold hover:bg-emerald-50 disabled:opacity-50"
-              >
-                ✓ Mark as sent
-              </button>
-              <button
-                type="button"
                 onClick={advance}
                 disabled={busy}
                 className="px-4 py-2 rounded-lg border border-slate-300 text-sm font-semibold hover:bg-slate-100 disabled:opacity-50"
               >
-                Skip
+                {isTicked(current) ? 'Next guest' : 'Skip'}
               </button>
               <button
                 type="button"
