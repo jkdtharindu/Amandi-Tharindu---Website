@@ -15,6 +15,7 @@ const LINKS = [
   { href: '/admin/site-wording', label: 'Site wording' },
   { href: '/admin/gallery', label: 'Gallery' },
   { href: '/admin/table-arrangement', label: 'Table Arrangement' },
+  { href: '/admin/attendance', label: 'Attendance' },
 ];
 
 export default function AdminNav({ email }: { email: string }) {

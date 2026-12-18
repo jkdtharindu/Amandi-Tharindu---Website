@@ -4,7 +4,9 @@ import RsvpActivity from '@/components/admin/RsvpActivity';
 import RsvpChart from '@/components/admin/RsvpChart';
 import StatCard from '@/components/admin/StatCard';
 import { requireAdminPage } from '@/lib/adminGuard';
+import AttendanceSummary, { type AttendanceSummaries } from '@/components/admin/AttendanceSummary';
 import { loadDashboardStats, loadMessagingDashboard } from '@/src/admin/loadDashboardStats.js';
+import { loadAttendanceDashboard } from '@/src/attendance/loadAttendanceOverview.js';
 import { listRsvpActivity } from '@/src/rsvp/rsvpActivityRepo.js';
 
 // Always read live numbers; the dashboard must not be cached (PRD P0-08).
@@ -76,10 +78,11 @@ function MessagingRow({ stats }: { stats: MessagingStats }) {
 
 export default async function AdminDashboardPage() {
   const session = await requireAdminPage();
-  const [{ sideBreakdown, otherBreakdown }, activity, messaging] = await Promise.all([
+  const [{ sideBreakdown, otherBreakdown }, activity, messaging, attendance] = await Promise.all([
     loadDashboardStats(session.party),
     listRsvpActivity(session.party),
     loadMessagingDashboard(session.party),
+    loadAttendanceDashboard(session.party) as Promise<AttendanceSummaries | null>,
   ]);
   const otherPartyLabel = session.party === 'bride' ? 'Groom' : 'Bride';
 
@@ -121,6 +124,22 @@ export default async function AdminDashboardPage() {
           <h2 className="text-lg font-semibold mb-4">Breakdown ({otherPartyLabel} Party)</h2>
           <RsvpChart stats={otherBreakdown.totals} />
         </section>
+
+        {attendance && (
+          <section className="mt-8">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 mb-1">
+              <h2 className="text-lg font-semibold">Attendance and gifts</h2>
+              <a href="/admin/attendance" className="text-sm font-semibold text-slate-600 hover:text-slate-900 underline">
+                Enter or edit
+              </a>
+            </div>
+            <p className="text-sm text-slate-500 mb-4">
+              People who actually came, against those who said yes, and the gifts entered so far.
+              Estimated counts are included in the totals and shown separately.
+            </p>
+            <AttendanceSummary summaries={attendance} otherLabel={otherPartyLabel} />
+          </section>
+        )}
 
         {messaging && (
           <section className="mt-8">

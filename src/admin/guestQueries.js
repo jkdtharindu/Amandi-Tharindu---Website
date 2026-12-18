@@ -141,7 +141,7 @@ const FORMULA_LEAD = /^[=@\t\r]/;
 // So does a leading + or -, unless what follows is just a number (e.g. "+94...").
 const SIGN_NOT_NUMERIC = /^[+-](?![\d\s.,]*$)/;
 
-function escapeCsvField(value) {
+export function escapeCsvField(value) {
   const raw = value === null || value === undefined ? '' : String(value);
 
   // Guest-supplied fields (participant names, WhatsApp numbers) end up in a

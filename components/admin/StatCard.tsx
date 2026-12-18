@@ -5,7 +5,7 @@ export default function StatCard({
   sub,
 }: {
   label: string;
-  value: number;
+  value: number | string;
   hint?: string;
   /** A short line under the number, e.g. "5 still to send". */
   sub?: string;
