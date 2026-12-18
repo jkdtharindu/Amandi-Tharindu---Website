@@ -28,7 +28,6 @@ export default async function AdminAttendancePage() {
         </p>
         <AttendanceManager
           initial={{ entries: overview.entries, guests: overview.guests, summaries: overview.summaries }}
-          otherLabel={session.party === 'bride' ? 'Groom' : 'Bride'}
           ready={overview.ready}
         />
       </main>

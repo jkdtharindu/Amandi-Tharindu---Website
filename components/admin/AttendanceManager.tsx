@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useToast } from '@/components/Toast';
-import AttendanceSummary, { GroupTable, rupees, type AttendanceSummaries } from '@/components/admin/AttendanceSummary';
+import { GroupTable, rupees, type AttendanceSummaries } from '@/components/admin/AttendanceSummary';
 
 type Member = {
   id: string;
@@ -57,11 +57,9 @@ const STATUS: Record<string, { dot: string; text: string }> = {
 
 export default function AttendanceManager({
   initial,
-  otherLabel,
   ready,
 }: {
   initial: Overview;
-  otherLabel: string;
   ready: boolean;
 }) {
   const showToast = useToast();
@@ -204,10 +202,9 @@ export default function AttendanceManager({
 
   return (
     <div>
-      <AttendanceSummary summaries={overview.summaries} otherLabel={otherLabel} />
 
-      <section className="bg-white rounded-xl border border-slate-200 p-4 mt-6 mb-6">
-        <h2 className="text-lg font-semibold mb-2">By group (Your Party)</h2>
+      <section className="bg-white rounded-xl border border-slate-200 p-4 mb-6">
+        <h2 className="text-lg font-semibold mb-2">Summary by group</h2>
         <GroupTable rows={overview.summaries.side.byGroup} totals={overview.summaries.side.totals} />
       </section>
 
