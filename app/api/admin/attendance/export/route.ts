@@ -3,36 +3,39 @@ import { escapeCsvField } from '@/src/admin/guestQueries.js';
 import { loadAttendanceOverview } from '@/src/attendance/loadAttendanceOverview.js';
 import { getAdminSession, unauthorizedResponse } from '@/lib/adminGuard';
 
-const COLUMNS = [
-  'Group', 'Guest', 'Code', 'People invited', 'People who said yes', 'People who came',
-  'Count is an estimate', 'Gift amount', 'Gift note', 'People',
-];
+const COLUMNS = ['No', 'Given by', 'Group', 'People who arrived', 'Names', 'Gift amount', 'Gift note'];
 
-/**
- * The signed-in side's attendance and gifts as a spreadsheet-friendly CSV, one row per
- * invitation. A blank "People who came" means not recorded yet; 0 means nobody came.
- */
+type Entry = {
+  no: number;
+  giverName: string;
+  groupName: string | null;
+  giftAmount: number | null;
+  giftNote: string;
+  people: { name: string; isTyped: boolean }[];
+};
+
+/** The signed-in side's gift envelopes as a spreadsheet-friendly CSV, one row per envelope. */
 export async function GET(): Promise<NextResponse> {
   const session = await getAdminSession();
   if (!session) return unauthorizedResponse();
 
-  const { rows } = await loadAttendanceOverview(session.party);
-  const lines = rows.map((row: {
-    relationship: string; name: string; code: string; invited: number; saidYes: number;
-    attendedCount: number | null; isEstimate: boolean; giftAmount: number | null; giftNote: string;
-    members: { name: string }[];
-  }) =>
+  const { entries } = (await loadAttendanceOverview(session.party)) as { entries: Entry[] };
+  const lines = entries.map((entry) =>
     [
-      row.relationship, row.name, row.code, row.invited, row.saidYes, row.attendedCount ?? '',
-      row.attendedCount === null ? '' : row.isEstimate ? 'Yes' : 'No',
-      row.giftAmount ?? '', row.giftNote, row.members.map((member) => member.name).join('; '),
+      entry.no,
+      entry.giverName,
+      entry.groupName ?? 'Not on guest list',
+      entry.people.length,
+      entry.people.map((person) => (person.isTyped ? `${person.name} (typed)` : person.name)).join('; '),
+      entry.giftAmount ?? '',
+      entry.giftNote,
     ].map(escapeCsvField).join(',')
   );
 
   return new NextResponse([COLUMNS.join(','), ...lines].join('\n') + '\n', {
     headers: {
       'Content-Type': 'text/csv; charset=utf-8',
-      'Content-Disposition': `attachment; filename="attendance-and-gifts-${session.party}.csv"`,
+      'Content-Disposition': `attachment; filename="gift-envelopes-${session.party}.csv"`,
       'Cache-Control': 'no-store',
     },
   });

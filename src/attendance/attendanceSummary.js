@@ -1,13 +1,14 @@
 /**
- * The numbers behind the Attendance page and the dashboard card: who came, who was
- * expected, and the gifts, split by group. Pure, no I/O: it takes the guests,
- * their people and the saved attendance and returns plain objects.
+ * The numbers behind the Attendance page and the dashboard: the people who arrived and
+ * the gifts, added up from the gift envelopes, against who said yes. Pure, no I/O.
  *
- * What counts as "expected" matches the RSVP dashboard (computeCodeBreakdown in
- * src/admin/guestQueries.js): a party with named people is counted person by
- * person; an older headcount-only party goes by its stored status and seat count.
- * A test keeps the two from drifting apart.
+ * Who is "invited" and who "said yes" is worked out exactly as the RSVP dashboard does
+ * (computeCodeBreakdown in src/admin/guestQueries.js): a party with named people is
+ * counted person by person; an older headcount-only party goes by its stored status and
+ * seat count. A test keeps the two from drifting apart.
  */
+
+export const NOT_LISTED = 'Not on guest list';
 
 /** People invited and people who said yes, for one party. */
 export function partyHeadcounts(guest, inviteeList = [], responseByGuestId = new Map()) {
@@ -28,15 +29,19 @@ const emptyTotals = () => ({
   parties: 0,
   invited: 0,
   saidYes: 0,
-  attendedConfirmed: 0,
-  attendedEstimated: 0,
-  attended: 0,
-  recordedParties: 0,
-  notRecordedParties: 0,
-  extraBeyondRsvp: 0,
+  envelopes: 0,
+  arrived: 0,
+  fromList: 0,
+  typedIn: 0,
+  notYetMarked: 0,
+  cameWithoutYes: 0,
   giftTotal: 0,
-  giftParties: 0,
-  noteOnlyParties: 0,
+  giftEnvelopes: 0,
+});
+
+const withAverage = (totals) => ({
+  ...totals,
+  averagePerHead: totals.arrived > 0 ? totals.giftTotal / totals.arrived : null,
 });
 
 function addInto(target, row) {
@@ -44,55 +49,70 @@ function addInto(target, row) {
 }
 
 /**
- * @param {{ guests: any[], invitees?: any[], responses?: any[], attendance?: any[] }} input
- *   `attendance` is the saved records ({ guestId, attendedCount, isEstimate, giftAmount, giftNote }).
+ * @param {{ guests: any[], invitees?: any[], responses?: any[], entries?: any[] }} input
+ *   `entries` are the saved envelopes ({ guestId, groupName, giftAmount, people: [{ inviteeId, isTyped }] }).
  */
-export function computeAttendanceSummary({ guests = [], invitees = [], responses = [], attendance = [] }) {
-  const recordByGuestId = new Map(attendance.map((record) => [record.guestId, record]));
+export function computeAttendanceSummary({ guests = [], invitees = [], responses = [], entries = [] }) {
   const responseByGuestId = new Map(responses.map((response) => [response.guestId, response]));
+  const inviteeById = new Map(invitees.map((invitee) => [invitee.id, invitee]));
+  const countedInviteeIds = new Set(entries.flatMap((entry) => entry.people.map((person) => person.inviteeId).filter(Boolean)));
+
   const totals = emptyTotals();
   const groups = new Map();
+  const groupFor = (name) => {
+    if (!groups.has(name)) groups.set(name, emptyTotals());
+    return groups.get(name);
+  };
+  const add = (name, row) => {
+    addInto(totals, row);
+    addInto(groupFor(name), row);
+  };
 
+  // Invitations and who said yes, with the yes-people not yet marked as arrived.
   for (const guest of guests.filter((entry) => !entry.isDeleted)) {
     const { invited, saidYes } = partyHeadcounts(guest, invitees, responseByGuestId);
-    const record = recordByGuestId.get(guest.id);
-    const attended = record?.attendedCount ?? null;
-    const hasGiftAmount = record?.giftAmount !== null && record?.giftAmount !== undefined;
+    const accepted = invitees.filter(
+      (invitee) => invitee.guestId === guest.id && invitee.approvalStatus === 'approved' && invitee.rsvpStatus === 'accepted'
+    );
+    const hasNamedPeople = invitees.some((invitee) => invitee.guestId === guest.id && invitee.approvalStatus === 'approved');
+    // A headcount-only party has no names to tick, so its yes-people can only be typed in.
+    const marked = hasNamedPeople ? accepted.filter((invitee) => countedInviteeIds.has(invitee.id)).length : 0;
+    add(guest.relationship || 'Other', { parties: 1, invited, saidYes, notYetMarked: Math.max(0, saidYes - marked) });
+  }
 
-    const row = {
-      parties: 1,
-      invited,
-      saidYes,
-      attendedConfirmed: attended !== null && !record.isEstimate ? attended : 0,
-      attendedEstimated: attended !== null && record.isEstimate ? attended : 0,
-      attended: attended ?? 0,
-      recordedParties: attended !== null ? 1 : 0,
-      // Only parties that said yes are "still to record"; a party that declined needs nothing.
-      notRecordedParties: attended === null && saidYes > 0 ? 1 : 0,
-      extraBeyondRsvp: attended !== null ? Math.max(0, attended - saidYes) : 0,
-      giftTotal: hasGiftAmount ? record.giftAmount : 0,
-      giftParties: hasGiftAmount ? 1 : 0,
-      noteOnlyParties: !hasGiftAmount && record?.giftNote ? 1 : 0,
-    };
-
-    addInto(totals, row);
-    const group = guest.relationship || 'Other';
-    if (!groups.has(group)) groups.set(group, emptyTotals());
-    addInto(groups.get(group), row);
+  // The envelopes themselves.
+  for (const entry of entries) {
+    const arrived = entry.people.length;
+    const typedIn = entry.people.filter((person) => person.isTyped).length;
+    const withoutYes = entry.people.filter((person) => {
+      if (person.isTyped || !person.inviteeId) return false;
+      const invitee = inviteeById.get(person.inviteeId);
+      return invitee && invitee.rsvpStatus !== 'accepted';
+    }).length;
+    const hasAmount = entry.giftAmount !== null && entry.giftAmount !== undefined;
+    add(entry.groupName || NOT_LISTED, {
+      envelopes: 1,
+      arrived,
+      typedIn,
+      fromList: arrived - typedIn,
+      cameWithoutYes: withoutYes,
+      giftTotal: hasAmount ? entry.giftAmount : 0,
+      giftEnvelopes: hasAmount ? 1 : 0,
+    });
   }
 
   return {
-    totals: { ...totals, averageGiftPerHead: totals.attended > 0 ? totals.giftTotal / totals.attended : null },
+    totals: withAverage(totals),
     byGroup: [...groups.entries()]
       .map(([group, values]) => ({ group, ...values }))
-      .sort((a, b) => a.group.localeCompare(b.group)),
+      .sort((a, b) => (a.group === NOT_LISTED) - (b.group === NOT_LISTED) || a.group.localeCompare(b.group)),
   };
 }
 
-/** Adds two summaries' totals (both sides together). */
+/** Adds two sides' totals (both sides together). */
 export function combineTotals(a, b) {
   const totals = emptyTotals();
   addInto(totals, a);
   addInto(totals, b);
-  return { ...totals, averageGiftPerHead: totals.attended > 0 ? totals.giftTotal / totals.attended : null };
+  return withAverage(totals);
 }

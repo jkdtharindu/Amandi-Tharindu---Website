@@ -4,19 +4,18 @@ export type AttendanceTotals = {
   parties: number;
   invited: number;
   saidYes: number;
-  attendedConfirmed: number;
-  attendedEstimated: number;
-  attended: number;
-  recordedParties: number;
-  notRecordedParties: number;
-  extraBeyondRsvp: number;
+  envelopes: number;
+  arrived: number;
+  fromList: number;
+  typedIn: number;
+  notYetMarked: number;
+  cameWithoutYes: number;
   giftTotal: number;
-  giftParties: number;
-  noteOnlyParties: number;
-  averageGiftPerHead: number | null;
+  giftEnvelopes: number;
+  averagePerHead: number | null;
 };
 
-export type GroupRow = Omit<AttendanceTotals, 'averageGiftPerHead'> & { group: string };
+export type GroupRow = Omit<AttendanceTotals, 'averagePerHead'> & { group: string };
 
 export type AttendanceSummaries = {
   side: { totals: AttendanceTotals; byGroup: GroupRow[] };
@@ -24,19 +23,24 @@ export type AttendanceSummaries = {
   both: { totals: AttendanceTotals };
 };
 
-export const rupees = (amount: number) =>
-  `Rs. ${Math.round(amount).toLocaleString('en-US')}`;
+export const rupees = (amount: number) => `Rs. ${Math.round(amount).toLocaleString('en-US')}`;
+const number = (amount: number) => Math.round(amount).toLocaleString('en-US');
 
-/** One row of cards: who came, what is still to record, and the gifts. */
+/** One row of cards, all added up from the gift envelopes. */
 export function AttendanceCards({ totals }: { totals: AttendanceTotals }) {
-  const estimate = totals.attendedEstimated;
   return (
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
       <StatCard
-        label="People who came"
-        value={totals.attended}
-        sub={estimate > 0 ? `${totals.attendedConfirmed} sure + ${estimate} estimated` : 'all counts are sure'}
-        hint="The numbers entered under each guest. Estimated counts are included."
+        label="Gift envelopes"
+        value={totals.envelopes}
+        sub={`${totals.giftEnvelopes} with an amount`}
+        hint="Envelopes added so far"
+      />
+      <StatCard
+        label="People arrived"
+        value={totals.arrived}
+        sub={`${totals.fromList} from the list + ${totals.typedIn} typed in`}
+        hint={`The final count. ${totals.cameWithoutYes} of them had not said yes.`}
       />
       <StatCard
         label="Said yes"
@@ -45,36 +49,31 @@ export function AttendanceCards({ totals }: { totals: AttendanceTotals }) {
         hint="People who accepted the invitation"
       />
       <StatCard
-        label="Still to record"
-        value={totals.notRecordedParties}
-        sub="invitations that said yes"
-        hint="Invitations with a yes and no attended count entered yet"
-      />
-      <StatCard
-        label="Came beyond RSVP"
-        value={totals.extraBeyondRsvp}
-        sub="more than said yes"
-        hint="People counted above what the invitation said yes to"
+        label="Said yes, not marked"
+        value={totals.notYetMarked}
+        sub="not on any envelope yet"
+        hint="People who said yes and are not ticked as arrived on any envelope"
       />
       <StatCard
         label="Gifts (Rs.)"
-        value={Math.round(totals.giftTotal).toLocaleString('en-US')}
-        sub={`${totals.giftParties} with an amount${totals.noteOnlyParties ? `, ${totals.noteOnlyParties} note only` : ''}`}
+        value={number(totals.giftTotal)}
+        sub="total of all envelopes"
         hint="Total of the gift amounts entered"
       />
       <StatCard
         label="Average per head"
-        value={totals.averageGiftPerHead === null ? '—' : Math.round(totals.averageGiftPerHead).toLocaleString('en-US')}
-        sub="gifts ÷ people who came"
-        hint="Gift total divided by the people who came"
+        value={totals.averagePerHead === null ? '—' : number(totals.averagePerHead)}
+        sub="gifts ÷ people arrived"
+        hint="Gift total divided by the people who arrived"
       />
     </div>
   );
 }
 
-/** The side's numbers by group, so each row can be traced to the guests behind it. */
+/** The side's numbers by group, so each row can be traced back to its envelopes. */
 export function GroupTable({ rows, totals }: { rows: GroupRow[]; totals: AttendanceTotals }) {
   const cell = 'px-3 py-2 text-right font-stat';
+  const dash = (value: number) => (value ? number(value) : '—');
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-sm">
@@ -83,10 +82,9 @@ export function GroupTable({ rows, totals }: { rows: GroupRow[]; totals: Attenda
             <th className="px-3 py-2 font-semibold">Group</th>
             <th className="px-3 py-2 font-semibold text-right">Invitations</th>
             <th className="px-3 py-2 font-semibold text-right">Said yes</th>
-            <th className="px-3 py-2 font-semibold text-right">Came</th>
-            <th className="px-3 py-2 font-semibold text-right">Estimated</th>
-            <th className="px-3 py-2 font-semibold text-right">To record</th>
-            <th className="px-3 py-2 font-semibold text-right">Gifts</th>
+            <th className="px-3 py-2 font-semibold text-right">Arrived</th>
+            <th className="px-3 py-2 font-semibold text-right">Not marked</th>
+            <th className="px-3 py-2 font-semibold text-right">Envelopes</th>
             <th className="px-3 py-2 font-semibold text-right">Gift total</th>
           </tr>
         </thead>
@@ -94,26 +92,24 @@ export function GroupTable({ rows, totals }: { rows: GroupRow[]; totals: Attenda
           {rows.map((row) => (
             <tr key={row.group}>
               <td className="px-3 py-2 font-medium">{row.group}</td>
-              <td className={cell}>{row.parties}</td>
-              <td className={cell}>{row.saidYes}</td>
-              <td className={cell}>{row.attended}</td>
-              <td className={cell}>{row.attendedEstimated || '—'}</td>
-              <td className={cell}>{row.notRecordedParties || '—'}</td>
-              <td className={cell}>{row.giftParties || '—'}</td>
-              <td className={cell}>{row.giftTotal ? Math.round(row.giftTotal).toLocaleString('en-US') : '—'}</td>
+              <td className={cell}>{dash(row.parties)}</td>
+              <td className={cell}>{dash(row.saidYes)}</td>
+              <td className={cell}>{dash(row.arrived)}</td>
+              <td className={cell}>{dash(row.notYetMarked)}</td>
+              <td className={cell}>{dash(row.envelopes)}</td>
+              <td className={cell}>{dash(row.giftTotal)}</td>
             </tr>
           ))}
         </tbody>
         <tfoot className="border-t border-slate-300 font-semibold">
           <tr>
             <td className="px-3 py-2">Total</td>
-            <td className={cell}>{totals.parties}</td>
-            <td className={cell}>{totals.saidYes}</td>
-            <td className={cell}>{totals.attended}</td>
-            <td className={cell}>{totals.attendedEstimated || '—'}</td>
-            <td className={cell}>{totals.notRecordedParties || '—'}</td>
-            <td className={cell}>{totals.giftParties || '—'}</td>
-            <td className={cell}>{Math.round(totals.giftTotal).toLocaleString('en-US')}</td>
+            <td className={cell}>{number(totals.parties)}</td>
+            <td className={cell}>{number(totals.saidYes)}</td>
+            <td className={cell}>{number(totals.arrived)}</td>
+            <td className={cell}>{number(totals.notYetMarked)}</td>
+            <td className={cell}>{number(totals.envelopes)}</td>
+            <td className={cell}>{number(totals.giftTotal)}</td>
           </tr>
         </tfoot>
       </table>

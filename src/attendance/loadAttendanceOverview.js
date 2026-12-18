@@ -1,12 +1,12 @@
 import { listAllInvitees, listAllRsvpResponses, listGuestsByParty } from '../admin/adminRepo.js';
 import { listPartyMembers } from '../admin/rsvpDetail.js';
-import { listAttendanceByParty } from './attendanceRepo.js';
+import { listGiftEntriesByParty } from './giftEntryRepo.js';
 import { combineTotals, computeAttendanceSummary, partyHeadcounts } from './attendanceSummary.js';
 
 /**
- * Everything the Attendance page and the dashboard card need, for the signed-in side:
- * its own summary (with a row per invitation to fill in), the other side's summary and both
- * together. The other side contributes counts and totals only, never rows or names,
+ * Everything the Attendance page and the dashboard need, for the signed-in side: its own
+ * envelopes and summary, the guests to pick from, the other side's summary and both
+ * together. The other side contributes totals only, never envelopes, names or people,
  * the same rule as the dashboard's "other party" cards.
  *
  * @param {'bride' | 'groom'} party
@@ -18,33 +18,40 @@ export async function loadAttendanceOverview(party) {
     listGuestsByParty(otherParty),
     listAllInvitees(),
     listAllRsvpResponses(),
-    listAttendanceByParty(party),
-    listAttendanceByParty(otherParty),
+    listGiftEntriesByParty(party),
+    listGiftEntriesByParty(otherParty),
   ]);
 
-  const sideSummary = computeAttendanceSummary({ guests: sideGuests, invitees, responses, attendance: side.records });
-  const otherSummary = computeAttendanceSummary({ guests: otherGuests, invitees, responses, attendance: other.records });
+  const sideSummary = computeAttendanceSummary({ guests: sideGuests, invitees, responses, entries: side.entries });
+  const otherSummary = computeAttendanceSummary({ guests: otherGuests, invitees, responses, entries: other.entries });
   const responseByGuestId = new Map(responses.map((response) => [response.guestId, response]));
-  const recordByGuestId = new Map(side.records.map((record) => [record.guestId, record]));
 
-  const rows = sideGuests.map((guest) => {
-    const record = recordByGuestId.get(guest.id);
-    return {
+  // Which envelope already counts each listed person, so nobody is picked twice.
+  const countedIn = new Map();
+  for (const entry of side.entries) {
+    for (const person of entry.people) {
+      if (person.inviteeId) countedIn.set(person.inviteeId, { entryId: entry.id, entryNo: entry.no });
+    }
+  }
+
+  const guests = sideGuests
+    .map((guest) => ({
       id: guest.id,
       name: guest.name,
       code: guest.code,
       relationship: guest.relationship,
-      rsvpStatus: guest.rsvpStatus,
       ...partyHeadcounts(guest, invitees, responseByGuestId),
       members: listPartyMembers(guest, invitees)
         .filter((member) => !member.awaitingApproval)
-        .map(({ id, name, rsvpStatus }) => ({ id, name, rsvpStatus })),
-      attendedCount: record?.attendedCount ?? null,
-      isEstimate: record?.isEstimate ?? false,
-      giftAmount: record?.giftAmount ?? null,
-      giftNote: record?.giftNote ?? '',
-    };
-  });
+        .map((member) => ({
+          id: member.id,
+          name: member.name,
+          rsvpStatus: member.rsvpStatus,
+          countedInEntryId: countedIn.get(member.id)?.entryId ?? null,
+          countedInEntryNo: countedIn.get(member.id)?.entryNo ?? null,
+        })),
+    }))
+    .sort((a, b) => (a.relationship || '').localeCompare(b.relationship || '') || a.name.localeCompare(b.name));
 
   return {
     ready: side.ready && other.ready,
@@ -53,7 +60,8 @@ export async function loadAttendanceOverview(party) {
       other: otherSummary,
       both: { totals: combineTotals(sideSummary.totals, otherSummary.totals) },
     },
-    rows,
+    entries: side.entries,
+    guests,
   };
 }
 

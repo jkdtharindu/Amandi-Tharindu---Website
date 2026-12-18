@@ -1,18 +1,18 @@
 import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { validateAttendanceInput, isEmptyAttendance } from '../src/attendance/attendanceValidation.js';
-import { computeAttendanceSummary, combineTotals, partyHeadcounts } from '../src/attendance/attendanceSummary.js';
-import { listAttendanceByParty, saveGuestAttendance } from '../src/attendance/attendanceRepo.js';
+import { validateGiftEntry } from '../src/attendance/giftEntryValidation.js';
+import { computeAttendanceSummary, combineTotals, partyHeadcounts, NOT_LISTED } from '../src/attendance/attendanceSummary.js';
+import { createGiftEntry, deleteGiftEntry, listGiftEntriesByParty, updateGiftEntry } from '../src/attendance/giftEntryRepo.js';
 import { loadAttendanceOverview } from '../src/attendance/loadAttendanceOverview.js';
 import { computeCodeBreakdown } from '../src/admin/guestQueries.js';
 import { guestIsOnSide } from '../src/admin/sideAccess.js';
 import { guestStore } from '../src/data/guestStore.js';
 import { invitees } from '../src/data/inviteesStore.js';
-import { attendanceRecords } from '../src/data/attendanceStore.js';
+import { giftEntries } from '../src/data/giftEntryStore.js';
 import { rsvpResponses } from '../src/data/rsvpStore.js';
 
-// Attendance and gifts (migration 042). Runs the in-memory path.
+// Gift envelopes: who gave, who arrived, the gift (migration 043). Runs the in-memory path.
 
 const G = (id, name, relationship, slotCount, rsvpStatus, side, extra = {}) => ({
   id, code: id.toUpperCase(), name, relationship, slotCount, rsvpStatus, isDeleted: false, assignedToParty: side, ...extra,
@@ -20,6 +20,7 @@ const G = (id, name, relationship, slotCount, rsvpStatus, side, extra = {}) => (
 const I = (id, guestId, name, rsvpStatus, order = 0, approvalStatus = 'approved') => ({
   id, guestId, name, rsvpStatus, approvalStatus, displayOrder: order,
 });
+const env = (overrides = {}) => ({ guestId: 'g1', giverName: '', inviteeIds: [], typedNames: [], giftAmount: null, giftNote: '', ...overrides });
 
 beforeEach(() => {
   guestStore.length = 0;
@@ -39,41 +40,78 @@ beforeEach(() => {
     I('i8', 'b1', 'H', 'accepted', 1), I('i9', 'b1', 'I', 'accepted', 2),
   );
   rsvpResponses.length = 0;
-  attendanceRecords.length = 0;
+  giftEntries.length = 0;
 });
 
-test('a blank count is "not recorded", 0 is "nobody came", and gifts accept commas', () => {
-  const blank = validateAttendanceInput({ attendedCount: '', giftAmount: '', giftNote: '' });
-  assert.equal(blank.value.attendedCount, null);
-  assert.equal(isEmptyAttendance(blank.value), true);
-
-  const zero = validateAttendanceInput({ attendedCount: '0', giftAmount: '10,000.50', giftNote: ' gift voucher ' });
-  assert.equal(zero.valid, true);
-  assert.deepEqual(zero.value, { attendedCount: 0, isEstimate: false, giftAmount: 10000.5, giftNote: 'gift voucher' });
-  assert.equal(isEmptyAttendance(zero.value), false);
+test('an envelope needs a giver and something to count', () => {
+  assert.equal(validateGiftEntry({}).errors.giverName !== undefined, true);
+  assert.equal(validateGiftEntry({ guestId: 'g1' }).errors.people !== undefined, true);
+  assert.equal(validateGiftEntry({ guestId: 'g1', giftAmount: '5000' }).valid, true);
+  assert.equal(validateGiftEntry({ guestId: 'g1', typedNames: ['New Person'] }).valid, true);
 });
 
-test('bad counts, amounts and notes are refused with a message each', () => {
-  const result = validateAttendanceInput({ attendedCount: '2.5', giftAmount: '-5', giftNote: 'x'.repeat(201) });
-  assert.equal(result.valid, false);
-  assert.deepEqual(Object.keys(result.errors).sort(), ['attendedCount', 'giftAmount', 'giftNote']);
-  assert.equal(validateAttendanceInput({ attendedCount: 500 }).valid, false);
-  assert.equal(validateAttendanceInput({ giftAmount: 'lots' }).valid, false);
-  assert.equal(validateAttendanceInput({ isEstimate: 'yes' }).valid, false);
+test('a giver typed by hand has no listed people, and names and amounts are cleaned up', () => {
+  assert.equal(validateGiftEntry({ giverName: 'Uncle Bob', inviteeIds: ['i1'] }).valid, false);
+  const ok = validateGiftEntry({ giverName: '  Uncle   Bob ', typedNames: [' Sam  Silva ', 'sam silva', ''], giftAmount: '10,000.50', giftNote: ' cash ' });
+  assert.deepEqual(ok.value, { guestId: null, giverName: 'Uncle Bob', inviteeIds: [], typedNames: ['Sam Silva'], giftAmount: 10000.5, giftNote: 'cash' });
 });
 
-test('"estimate" means nothing without a count', () => {
-  assert.equal(validateAttendanceInput({ attendedCount: '', isEstimate: true }).value.isEstimate, false);
-  assert.equal(validateAttendanceInput({ attendedCount: '3', isEstimate: true }).value.isEstimate, true);
+test('bad amounts, notes and lists are refused', () => {
+  const bad = validateGiftEntry({ guestId: 'g1', typedNames: ['x'], giftAmount: '-5', giftNote: 'x'.repeat(201) });
+  assert.deepEqual(Object.keys(bad.errors).sort(), ['giftAmount', 'giftNote']);
+  assert.equal(validateGiftEntry({ guestId: 'g1', giftAmount: 'lots' }).valid, false);
+  assert.equal(validateGiftEntry({ guestId: 'g1', inviteeIds: 'i1' }).valid, false);
+  assert.equal(validateGiftEntry({ guestId: 'g1', typedNames: Array.from({ length: 41 }, (_, n) => `P${n}`) }).valid, false);
+});
+
+test('picked and typed people both count, and the envelope is stored in order', async () => {
+  await createGiftEntry('groom', env({ inviteeIds: ['i1', 'i2'], typedNames: ['Guest Plus One'], giftAmount: 25000 }));
+  await createGiftEntry('groom', env({ guestId: null, giverName: 'Neighbour Mr Perera', typedNames: ['Mr Perera'], giftAmount: 5000, giftNote: 'cash' }));
+
+  const { entries } = await listGiftEntriesByParty('groom');
+  assert.deepEqual(entries.map((entry) => [entry.no, entry.giverName, entry.people.length]), [[1, 'Family One', 3], [2, 'Neighbour Mr Perera', 1]]);
+  assert.deepEqual(entries[0].people.map((p) => [p.name, p.isTyped]), [['A', false], ['B', false], ['Guest Plus One', true]]);
+  assert.equal(entries[1].groupName, null);
+});
+
+test('a listed person is counted once, and only people of that guest can be picked', async () => {
+  await createGiftEntry('groom', env({ inviteeIds: ['i1'] }));
+  await assert.rejects(createGiftEntry('groom', env({ inviteeIds: ['i1'] })), { reason: 'already_counted' });
+  await assert.rejects(createGiftEntry('groom', env({ inviteeIds: ['i5'] })), { reason: 'invalid_people' });
+  assert.equal((await listGiftEntriesByParty('groom')).entries.length, 1);
+});
+
+test('editing replaces the people and gift, and may keep its own people', async () => {
+  const id = await createGiftEntry('groom', env({ inviteeIds: ['i1'], giftAmount: 1000 }));
+  assert.equal(await updateGiftEntry('groom', id, env({ inviteeIds: ['i1', 'i2'], giftAmount: 2000, giftNote: 'topped up' })), true);
+
+  const [entry] = (await listGiftEntriesByParty('groom')).entries;
+  assert.deepEqual([entry.people.length, entry.giftAmount, entry.giftNote], [2, 2000, 'topped up']);
+});
+
+test("each side reaches only its own envelopes", async () => {
+  const id = await createGiftEntry('bride', env({ guestId: 'b1', inviteeIds: ['i8'], giftAmount: 3000 }));
+  assert.equal(await updateGiftEntry('groom', id, env({ typedNames: ['x'] })), false);
+  assert.equal(await deleteGiftEntry('groom', id), false);
+  assert.equal((await listGiftEntriesByParty('groom')).entries.length, 0);
+  assert.equal(await deleteGiftEntry('bride', id), true);
+  assert.equal(await guestIsOnSide('b1', 'groom'), false);
+});
+
+test('removing an envelope frees its people to be counted elsewhere', async () => {
+  const id = await createGiftEntry('groom', env({ inviteeIds: ['i1'] }));
+  await deleteGiftEntry('groom', id);
+  await createGiftEntry('groom', env({ inviteeIds: ['i1'] }));
+  assert.equal((await listGiftEntriesByParty('groom')).entries.length, 1);
 });
 
 test('expected people match the RSVP dashboard, person by person', () => {
   const guests = guestStore.filter((guest) => guest.assignedToParty === 'groom');
   const dashboard = computeCodeBreakdown(guests, rsvpResponses, invitees);
-  const mine = computeAttendanceSummary({ guests, invitees, responses: rsvpResponses }).totals;
-  assert.equal(mine.invited, dashboard.totals.invited);
-  assert.equal(mine.saidYes, dashboard.totals.accepted);
-  assert.equal(mine.parties, dashboard.totals.codes);
+  const { totals } = computeAttendanceSummary({ guests, invitees, responses: rsvpResponses });
+  assert.equal(totals.invited, dashboard.totals.invited);
+  assert.equal(totals.saidYes, dashboard.totals.accepted);
+  assert.equal(totals.parties, dashboard.totals.codes);
 });
 
 test('a headcount-only party goes by its status and seat count', () => {
@@ -82,92 +120,70 @@ test('a headcount-only party goes by its status and seat count', () => {
   assert.deepEqual(partyHeadcounts({ ...legacy, rsvpStatus: 'declined' }, []), { invited: 3, saidYes: 0 });
 });
 
-test('totals split sure from estimated, add gifts, and only chase parties that said yes', () => {
+test('totals add up from the envelopes: people, typed-ins, gifts, and who is still unmarked', async () => {
+  await createGiftEntry('groom', env({ inviteeIds: ['i1', 'i3'], typedNames: ['Plus One'], giftAmount: 25000 })); // C declined but came
+  await createGiftEntry('groom', env({ guestId: 'g2', giftNote: 'saree' }));                                    // note only, nobody ticked
+  await createGiftEntry('groom', env({ guestId: null, giverName: 'Doctor', typedNames: ['Doctor Mathugama'], giftAmount: 5000 }));
+
   const guests = guestStore.filter((guest) => guest.assignedToParty === 'groom');
-  const summary = computeAttendanceSummary({
-    guests, invitees,
-    attendance: [
-      { guestId: 'g1', attendedCount: 3, isEstimate: true, giftAmount: 25000, giftNote: '' },
-      { guestId: 'g2', attendedCount: 2, isEstimate: false, giftAmount: null, giftNote: 'saree' },
-    ],
-  });
+  const { entries } = await listGiftEntriesByParty('groom');
+  const summary = computeAttendanceSummary({ guests, invitees, entries });
 
   assert.deepEqual(
-    { ...summary.totals, averageGiftPerHead: undefined },
+    { ...summary.totals, averagePerHead: undefined },
     {
       parties: 3, invited: 7, saidYes: 3,
-      attendedConfirmed: 2, attendedEstimated: 3, attended: 5,
-      recordedParties: 2, notRecordedParties: 0,
-      extraBeyondRsvp: 2, // g1: 3 came, 2 said yes; g2: 2 came, 1 said yes
-      giftTotal: 25000, giftParties: 1, noteOnlyParties: 1,
-      averageGiftPerHead: undefined,
+      envelopes: 3, arrived: 4, fromList: 2, typedIn: 2,
+      notYetMarked: 2, // B and E said yes and are on no envelope
+      cameWithoutYes: 1, // C
+      giftTotal: 30000, giftEnvelopes: 2,
+      averagePerHead: undefined,
     }
   );
-  assert.equal(summary.totals.averageGiftPerHead, 5000);
-  assert.deepEqual(summary.byGroup.map((row) => [row.group, row.attended]), [['Relations', 3], ['School Friends', 2]]);
+  assert.equal(summary.totals.averagePerHead, 7500);
+  assert.equal(summary.byGroup.at(-1).group, NOT_LISTED);
+  assert.deepEqual(summary.byGroup.find((row) => row.group === 'Relations').arrived, 3);
 });
 
-test('a party that said yes and has no count is still to record; one that declined is not', () => {
+test('the group rows add up to the totals', async () => {
+  await createGiftEntry('groom', env({ inviteeIds: ['i1'], giftAmount: 1000 }));
+  await createGiftEntry('groom', env({ guestId: null, giverName: 'X', typedNames: ['X'], giftAmount: 500 }));
   const guests = guestStore.filter((guest) => guest.assignedToParty === 'groom');
-  const { totals } = computeAttendanceSummary({ guests, invitees, attendance: [] });
-  assert.equal(totals.notRecordedParties, 2);
-  assert.equal(totals.averageGiftPerHead, null);
+  const { entries } = await listGiftEntriesByParty('groom');
+  const { totals, byGroup } = computeAttendanceSummary({ guests, invitees, entries });
+  for (const key of ['parties', 'saidYes', 'arrived', 'envelopes', 'giftTotal', 'notYetMarked']) {
+    assert.equal(byGroup.reduce((sum, row) => sum + row[key], 0), totals[key], key);
+  }
 });
 
-test('both sides add up', () => {
-  const sides = ['groom', 'bride'].map((side) =>
+test('both sides add up', async () => {
+  await createGiftEntry('groom', env({ inviteeIds: ['i1'], giftAmount: 1000 }));
+  await createGiftEntry('bride', env({ guestId: 'b1', inviteeIds: ['i8', 'i9'], giftAmount: 3000 }));
+  const sides = await Promise.all(['groom', 'bride'].map(async (side) =>
     computeAttendanceSummary({
       guests: guestStore.filter((guest) => guest.assignedToParty === side), invitees,
-      attendance: [{ guestId: side === 'groom' ? 'g1' : 'b1', attendedCount: 2, isEstimate: false, giftAmount: 1000, giftNote: '' }],
-    }).totals
-  );
+      entries: (await listGiftEntriesByParty(side)).entries,
+    }).totals));
   const both = combineTotals(sides[0], sides[1]);
-  assert.equal(both.attended, 4);
-  assert.equal(both.giftTotal, 2000);
-  assert.equal(both.averageGiftPerHead, 500);
+  assert.equal(both.arrived, 3);
+  assert.equal(both.giftTotal, 4000);
+  assert.equal(both.averagePerHead, 4000 / 3);
 });
 
-test('saving upserts, and clearing every field removes the record', async () => {
-  await saveGuestAttendance('g1', { attendedCount: 3, isEstimate: true, giftAmount: 5000, giftNote: '' });
-  await saveGuestAttendance('g1', { attendedCount: 4, isEstimate: false, giftAmount: 5000, giftNote: '' });
-  assert.equal(attendanceRecords.length, 1);
-  assert.equal(attendanceRecords[0].attendedCount, 4);
-
-  assert.equal(await saveGuestAttendance('g1', { attendedCount: null, isEstimate: false, giftAmount: null, giftNote: '' }), null);
-  assert.equal(attendanceRecords.length, 0);
-});
-
-test("each side lists only its own guests' records, and removed guests drop out", async () => {
-  for (const id of ['g1', 'g4', 'b1']) {
-    await saveGuestAttendance(id, { attendedCount: 1, isEstimate: false, giftAmount: null, giftNote: '' });
-  }
-  assert.deepEqual((await listAttendanceByParty('groom')).records.map((r) => r.guestId), ['g1']);
-  assert.deepEqual((await listAttendanceByParty('bride')).records.map((r) => r.guestId), ['b1']);
-});
-
-test("a guest on the other side is not reachable, so the route answers 404", async () => {
-  assert.equal(await guestIsOnSide('b1', 'groom'), false);
-  assert.equal(await guestIsOnSide('g1', 'groom'), true);
-});
-
-test('the overview gives one side its rows, and the other side only totals', async () => {
-  await saveGuestAttendance('g1', { attendedCount: 3, isEstimate: true, giftAmount: 25000, giftNote: 'cash' });
-  await saveGuestAttendance('b1', { attendedCount: 2, isEstimate: false, giftAmount: 8000, giftNote: '' });
+test('the overview gives one side its envelopes and picker, the other side only totals', async () => {
+  await createGiftEntry('groom', env({ inviteeIds: ['i1'], giftAmount: 25000 }));
+  await createGiftEntry('bride', env({ guestId: 'b1', inviteeIds: ['i8'], giftAmount: 8000 }));
 
   const overview = await loadAttendanceOverview('groom');
   assert.equal(overview.ready, true);
-  assert.deepEqual(overview.rows.map((row) => row.id).sort(), ['g1', 'g2', 'g3']);
-  const family = overview.rows.find((row) => row.id === 'g1');
-  assert.deepEqual(
-    { came: family.attendedCount, estimate: family.isEstimate, gift: family.giftAmount, yes: family.saidYes, invited: family.invited },
-    { came: 3, estimate: true, gift: 25000, yes: 2, invited: 4 }
-  );
-  assert.deepEqual(family.members.map((member) => member.name), ['A', 'B', 'C', 'D']);
+  assert.deepEqual(overview.guests.map((guest) => guest.id).sort(), ['g1', 'g2', 'g3']);
+  const family = overview.guests.find((guest) => guest.id === 'g1');
+  assert.deepEqual(family.members.map((m) => [m.name, m.countedInEntryNo]), [['A', 1], ['B', null], ['C', null], ['D', null]]);
 
-  assert.equal(overview.summaries.side.totals.attended, 3);
-  assert.equal(overview.summaries.other.totals.attended, 2);
-  assert.equal(overview.summaries.both.totals.attended, 5);
+  assert.equal(overview.summaries.side.totals.arrived, 1);
+  assert.equal(overview.summaries.other.totals.arrived, 1);
+  assert.equal(overview.summaries.both.totals.arrived, 2);
   assert.equal(overview.summaries.both.totals.giftTotal, 33000);
   assert.equal('byGroup' in overview.summaries.both, false);
-  assert.equal(JSON.stringify(overview).includes('Bride Friend'), false, 'the other side\'s names stay out');
+  assert.equal(JSON.stringify(overview).includes('Bride Friend'), false, "the other side's names stay out");
 });
